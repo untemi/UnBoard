@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches Cargo.toml and extension manifest
+        id: ver
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          EXT_VER=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
+          echo "Tag: $TAG_VER | Cargo: $CARGO_VER | Extension: $EXT_VER"
+          test "$TAG_VER" = "$CARGO_VER"
+          test "$TAG_VER" = "$EXT_VER"
+          echo "version=$TAG_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify extension assets are synced and JS is valid
+        run: |
+          ./scripts/sync-extension.sh
+          git diff --exit-code extension/app
+          for f in web/js/*.js web/js/widgets/*.js extension/ext-bridge.js extension/popup.js; do
+            node --check "$f"
+          done
+
+      - name: Run tests
+        run: cargo test --locked
+
+  build-server:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_name: linux-x86_64
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_name: linux-aarch64
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset_name: macos-arm64
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_name: windows-x86_64
+            archive: zip
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package Unix archive
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          VER="${{ needs.verify.outputs.version }}"
+          STAGE="unboard-v${VER}-${{ matrix.asset_name }}"
+          mkdir -p "dist/${STAGE}"
+          cp "target/${{ matrix.target }}/release/unboard" "dist/${STAGE}/"
+          cp unboard.example.toml README.md LICENSE "dist/${STAGE}/"
+          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+
+      - name: Package Windows archive
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.verify.outputs.version }}"
+          $stage = "unboard-v$ver-${{ matrix.asset_name }}"
+          New-Item -ItemType Directory -Force -Path "dist/$stage" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/unboard.exe" "dist/$stage/"
+          Copy-Item "unboard.example.toml", "README.md", "LICENSE" "dist/$stage/"
+          Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip"
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.asset_name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  build-extension:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync and package browser extension
+        run: |
+          VER="${{ needs.verify.outputs.version }}"
+          ./scripts/sync-extension.sh
+          mkdir -p dist
+          (cd extension && zip -r "../dist/unboard-extension-v${VER}.zip" . -x '*.DS_Store' '*.md')
+
+      - name: Upload extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-extension
+          path: dist/unboard-extension-v*.zip
+
+  release:
+    needs: [verify, build-server, build-extension]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: release-artifacts
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*

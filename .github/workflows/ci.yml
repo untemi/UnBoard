@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify Cargo.toml and extension manifest versions match
+        run: |
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          EXT_VER=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
+          echo "Cargo version: $CARGO_VER | Extension version: $EXT_VER"
+          test "$CARGO_VER" = "$EXT_VER"
+
+      - name: Verify extension assets are synced with web/
+        run: |
+          ./scripts/sync-extension.sh
+          git diff --exit-code extension/app
+
+      - name: Check JS syntax
+        run: |
+          for f in web/js/*.js web/js/widgets/*.js extension/ext-bridge.js extension/popup.js; do
+            node --check "$f"
+          done
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked

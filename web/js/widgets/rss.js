@@ -1,3 +1,4 @@
+import { isItemRead, markItemRead } from '../api.js';
 import { el, formatRelativeTime, safeHref, svgIcon } from '../utils.js';
 
 export function renderRss(container, widget, payload) {
@@ -20,6 +21,7 @@ export function renderRss(container, widget, payload) {
     const href = safeHref(item.link);
     const isMagnet = href.toLowerCase().startsWith('magnet:');
     const relTime = formatRelativeTime(item.published_at);
+    const alreadyRead = href !== '#' && isItemRead(href);
 
     const metaItems = [];
     if (relTime) {
@@ -40,21 +42,36 @@ export function renderRss(container, widget, payload) {
       metaItems.push(el('li', { class: 'min-width-0' }, [sourceNode]));
     }
 
-    const li = el(
-      'li',
-      { class: idx >= collapseAfter && collapseAfter > 0 ? 'collapsible-item' : undefined },
-      [
-        el('a', {
-          class: 'title size-title-dynamic color-primary-if-not-visited',
-          href,
-          target: isMagnet ? undefined : '_blank',
-          rel: isMagnet ? undefined : 'noreferrer',
-          text: item.title,
-        }),
-        el('ul', { class: 'list-horizontal-text flex-nowrap' }, metaItems),
-      ],
-    );
+    const liClasses = [];
+    if (idx >= collapseAfter && collapseAfter > 0) liClasses.push('collapsible-item');
+    if (alreadyRead) liClasses.push('rss-item-read');
 
+    const li = el('li', {
+      class: liClasses.length > 0 ? liClasses.join(' ') : undefined,
+      dataset: href !== '#' ? { rssUrl: href } : undefined,
+    });
+
+    function onOpenItem() {
+      if (href === '#') return;
+      li.classList.add('rss-item-read');
+      markItemRead(href);
+    }
+
+    const titleLink = el('a', {
+      class: 'title size-title-dynamic color-primary-if-not-visited',
+      href,
+      target: isMagnet ? undefined : '_blank',
+      rel: isMagnet ? undefined : 'noreferrer',
+      text: item.title,
+      on: {
+        click: onOpenItem,
+        auxclick: (ev) => {
+          if (ev.button === 1) onOpenItem();
+        },
+      },
+    });
+
+    li.append(titleLink, el('ul', { class: 'list-horizontal-text flex-nowrap' }, metaItems));
     list.appendChild(li);
   });
 

@@ -5,6 +5,7 @@ const STORAGE_KEY_CACHE = 'unboard_dashboard_cache';
 const SESSION_KEY_TOKEN = 'unboard_settings_token';
 
 let memoryToken = '';
+const readItemsSet = new Set();
 
 function getBridge() {
   return globalThis.UNBOARD_EXT_BRIDGE || null;
@@ -170,6 +171,47 @@ export async function fetchWidgetData(widgetId, { refresh = false } = {}) {
     throw new Error(payload.error || `HTTP ${resp.status}`);
   }
   return payload;
+}
+
+export function hydrateReadItems(urls) {
+  if (!Array.isArray(urls)) return;
+  for (const u of urls) {
+    if (typeof u === 'string' && u.trim()) {
+      readItemsSet.add(u.trim());
+    }
+  }
+}
+
+export function isItemRead(url) {
+  if (!url || typeof url !== 'string') return false;
+  return readItemsSet.has(url.trim());
+}
+
+export async function fetchReadItems() {
+  const res = await requestJson('/api/read-items');
+  if (Array.isArray(res.items)) {
+    readItemsSet.clear();
+    hydrateReadItems(res.items);
+  }
+  return readItemsSet;
+}
+
+export async function markItemRead(url) {
+  if (!url || typeof url !== 'string' || url === '#') return;
+  const trimmed = url.trim();
+  if (!trimmed) return;
+  readItemsSet.add(trimmed);
+  try {
+    const base = await getApiBaseUrl();
+    await fetch(buildUrl(base, '/api/read-items'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ url: trimmed }),
+      keepalive: true,
+    });
+  } catch {
+    // Keep optimistic local read state even if server is briefly unreachable
+  }
 }
 
 export async function triggerServerReload(baseOverride) {

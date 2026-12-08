@@ -856,6 +856,20 @@
     color: var(--color-primary);
   }
 
+  .color-primary-if-not-visited:visited {
+    color: var(--color-text-subdue);
+  }
+
+  .rss-item-read .title,
+  .rss-item-read .title:not(:visited) {
+    color: var(--color-text-subdue);
+  }
+
+  .rss-item-read .list-horizontal-text {
+    color: var(--color-text-subdue);
+    opacity: 0.75;
+  }
+
   .visited-indicator:not(.text-truncate)::after {
     content: '↗' / "";
     margin-left: 0.5em;

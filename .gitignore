@@ -4,3 +4,4 @@
 unboard.toml
 *.override.toml
 settings.lock
+read-items.json

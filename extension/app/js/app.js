@@ -1,10 +1,13 @@
 import {
   fetchDashboard,
+  fetchReadItems,
   fetchWidgetData,
   getApiBaseUrl,
   getCachedDashboard,
   getExtensionVersion,
+  hydrateReadItems,
   isExtensionMode,
+  isItemRead,
   setSettingsToken,
 } from './api.js';
 import { createSettingsController } from './settings.js';
@@ -305,6 +308,12 @@ function renderPage(slug, { forceRefresh = false } = {}) {
   Promise.allSettled(fetchTasks.map((fn) => fn()));
 }
 
+function applyReadClassesInDom() {
+  for (const li of document.querySelectorAll('[data-rss-url]')) {
+    li.classList.toggle('rss-item-read', isItemRead(li.dataset.rssUrl));
+  }
+}
+
 async function boot({ forceRefresh = false } = {}) {
   footerModeEl.hidden = true;
 
@@ -312,6 +321,7 @@ async function boot({ forceRefresh = false } = {}) {
     const cached = await getCachedDashboard();
     if (cached && Array.isArray(cached.pages) && cached.pages.length > 0) {
       dashboardState = cached;
+      hydrateReadItems(cached.read_items);
       applyTheme(cached.theme);
       footerVersionEl.textContent = `v${cached.version || '0.1.0'}`;
       renderPage(getRequestedSlug(cached.pages), { forceRefresh: false });
@@ -320,6 +330,7 @@ async function boot({ forceRefresh = false } = {}) {
 
   try {
     const live = await fetchDashboard();
+    hydrateReadItems(live.read_items);
     const layoutChanged =
       !dashboardState || JSON.stringify(dashboardState.pages) !== JSON.stringify(live.pages);
     dashboardState = live;
@@ -329,6 +340,8 @@ async function boot({ forceRefresh = false } = {}) {
 
     if (layoutChanged || forceRefresh) {
       renderPage(getRequestedSlug(live.pages), { forceRefresh });
+    } else {
+      applyReadClassesInDom();
     }
   } catch (err) {
     const apiBase = await getApiBaseUrl();
@@ -392,5 +405,15 @@ if (globalThis.UNBOARD_EXT_BRIDGE && typeof globalThis.UNBOARD_EXT_BRIDGE.onApiU
     await boot({ forceRefresh: true });
   });
 }
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  try {
+    await fetchReadItems();
+    applyReadClassesInDom();
+  } catch {
+    // Ignore transient offline errors
+  }
+});
 
 boot();

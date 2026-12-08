@@ -11,6 +11,7 @@ use serde_json::json;
 use crate::auth::SettingsLock;
 use crate::cache::WidgetCache;
 use crate::config::{LiveConfig, RawConfig};
+use crate::read_items::ReadItemsStore;
 use crate::widgets::{fetch_widget_data, WidgetContext};
 
 pub struct AppState {
@@ -18,6 +19,7 @@ pub struct AppState {
     pub cache: WidgetCache,
     pub widget_ctx: WidgetContext,
     pub lock: SettingsLock,
+    pub read_items: ReadItemsStore,
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +60,11 @@ pub struct RemovePasswordRequest {
     pub password: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct MarkReadRequest {
+    pub url: String,
+}
+
 fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)
@@ -89,12 +96,33 @@ pub async fn health() -> Json<HealthResponse> {
 
 pub async fn dashboard(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let cfg = state.config.get().await;
+    let read_items = state.read_items.list().await;
     Json(json!({
         "name": "UnBoard",
         "version": env!("CARGO_PKG_VERSION"),
         "theme": cfg.theme,
         "pages": cfg.pages,
+        "read_items": read_items,
     }))
+}
+
+pub async fn get_read_items(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let items = state.read_items.list().await;
+    Json(json!({ "items": items }))
+}
+
+pub async fn mark_item_read(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MarkReadRequest>,
+) -> impl IntoResponse {
+    match state.read_items.mark_read(&req.url).await {
+        Ok(added) => Json(json!({ "status": "ok", "added": added })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 pub async fn widget_data(

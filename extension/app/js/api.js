@@ -2,6 +2,9 @@ import { normalizeApiUrl } from './utils.js';
 
 const STORAGE_KEY_API = 'unboard_api_url';
 const STORAGE_KEY_CACHE = 'unboard_dashboard_cache';
+const SESSION_KEY_TOKEN = 'unboard_settings_token';
+
+let memoryToken = '';
 
 function getBridge() {
   return globalThis.UNBOARD_EXT_BRIDGE || null;
@@ -17,6 +20,28 @@ export function getExtensionVersion() {
     return bridge.getExtensionVersion();
   }
   return null;
+}
+
+export function getSettingsToken() {
+  if (memoryToken) return memoryToken;
+  try {
+    return sessionStorage.getItem(SESSION_KEY_TOKEN) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSettingsToken(token) {
+  memoryToken = token || '';
+  try {
+    if (memoryToken) {
+      sessionStorage.setItem(SESSION_KEY_TOKEN, memoryToken);
+    } else {
+      sessionStorage.removeItem(SESSION_KEY_TOKEN);
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export async function getApiBaseUrl() {
@@ -82,6 +107,32 @@ function buildUrl(base, path) {
   return `${base}${path}`;
 }
 
+function authHeaders(extra = {}) {
+  const headers = { Accept: 'application/json', ...extra };
+  const token = getSettingsToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function requestJson(path, { method = 'GET', body, baseOverride } = {}) {
+  const base = baseOverride !== undefined ? normalizeApiUrl(baseOverride) : await getApiBaseUrl();
+  const headers = authHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {});
+  const resp = await fetch(buildUrl(base, path), {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const payload = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(payload.error || `HTTP ${resp.status}`);
+    err.status = resp.status;
+    throw err;
+  }
+  return payload;
+}
+
 export async function fetchHealth(baseOverride) {
   const base = baseOverride !== undefined ? normalizeApiUrl(baseOverride) : await getApiBaseUrl();
   const started = performance.now();
@@ -122,14 +173,62 @@ export async function fetchWidgetData(widgetId, { refresh = false } = {}) {
 }
 
 export async function triggerServerReload(baseOverride) {
-  const base = baseOverride !== undefined ? normalizeApiUrl(baseOverride) : await getApiBaseUrl();
-  const resp = await fetch(buildUrl(base, '/api/reload'), {
+  return await requestJson('/api/reload', { method: 'POST', baseOverride });
+}
+
+export async function fetchSettingsStatus() {
+  return await requestJson('/api/settings/status');
+}
+
+export async function unlockSettings(password) {
+  const res = await requestJson('/api/settings/unlock', {
     method: 'POST',
-    headers: { Accept: 'application/json' },
+    body: { password },
   });
-  if (!resp.ok) {
-    const body = await resp.json().catch(() => ({}));
-    throw new Error(body.error || `HTTP ${resp.status}`);
+  if (res.token) setSettingsToken(res.token);
+  return res;
+}
+
+export async function lockSettings() {
+  try {
+    await requestJson('/api/settings/lock', { method: 'POST' });
+  } finally {
+    setSettingsToken('');
   }
-  return await resp.json();
+}
+
+export async function fetchSettingsConfig() {
+  return await requestJson('/api/settings/config');
+}
+
+export async function saveSettingsConfig(toml) {
+  return await requestJson('/api/settings/config', {
+    method: 'PUT',
+    body: { toml },
+  });
+}
+
+export async function resetSettingsOverride() {
+  return await requestJson('/api/settings/override', { method: 'DELETE' });
+}
+
+export async function setSettingsPassword({ currentPassword, newPassword }) {
+  const res = await requestJson('/api/settings/password', {
+    method: 'POST',
+    body: {
+      current_password: currentPassword || null,
+      new_password: newPassword,
+    },
+  });
+  if (res.token) setSettingsToken(res.token);
+  return res;
+}
+
+export async function removeSettingsPassword(password) {
+  const res = await requestJson('/api/settings/password', {
+    method: 'DELETE',
+    body: { password },
+  });
+  setSettingsToken('');
+  return res;
 }

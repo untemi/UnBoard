@@ -485,7 +485,7 @@ async function syncDashboardQuietly() {
     dashboardState = live;
     lastPagesFingerprint = nextFingerprint;
     applyTheme(live.theme);
-    footerVersionEl.textContent = `v${live.version || '0.2.0'}`;
+    footerVersionEl.textContent = `v${live.version || '0.3.0'}`;
     checkVersionMismatch(live.version);
     pruneWidgetDataCache(collectValidWidgetIds(live.pages));
 
@@ -510,7 +510,7 @@ async function boot({ forceRefresh = false } = {}) {
       lastPagesFingerprint = JSON.stringify(cached.pages);
       hydrateReadItems(cached.read_items, { persist: false });
       applyTheme(cached.theme);
-      footerVersionEl.textContent = `v${cached.version || '0.2.0'}`;
+      footerVersionEl.textContent = `v${cached.version || '0.3.0'}`;
       // Render immediately with stored widget data and kick off batched widget refresh in parallel with /api/dashboard
       renderPage(getRequestedSlug(cached.pages), { forceRefresh, hydrate: true });
       renderedFromCache = true;
@@ -526,7 +526,7 @@ async function boot({ forceRefresh = false } = {}) {
     dashboardState = live;
     lastPagesFingerprint = nextFingerprint;
     applyTheme(live.theme);
-    footerVersionEl.textContent = `v${live.version || '0.2.0'}`;
+    footerVersionEl.textContent = `v${live.version || '0.3.0'}`;
     checkVersionMismatch(live.version);
     pruneWidgetDataCache(collectValidWidgetIds(live.pages));
 

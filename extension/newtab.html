@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" id="top" data-scheme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Home</title>
+  <link rel="stylesheet" href="./app/styles/tokens.css">
+  <link rel="stylesheet" href="./app/styles/app.css">
+</head>
+<body>
+  <div class="body-content">
+    <header class="header-container content-bounds">
+      <div class="header padding-inline-widget widget-content-frame">
+        <a class="logo" href="#home" aria-label="UnBoard Home">
+          <svg viewBox="0 0 108 108" fill="none" aria-hidden="true">
+            <rect fill="var(--color-text-subdue)" width="50" height="108" rx="6.875"></rect>
+            <path fill="var(--color-primary)" fill-rule="evenodd" clip-rule="evenodd" d="M64.875 0C61.078 0 58 3.07804 58 6.875V43.125C58 46.922 61.078 50 64.875 50H101.125C104.922 50 108 46.922 108 43.125V6.875C108 3.07804 104.922 0 101.125 0H64.875ZM75.7545 11L71.3078 15.6814H85.2233C85.9209 15.6814 86.5835 15.6633 87.2113 15.627C87.839 15.5544 88.3273 15.4093 88.6761 15.1915L70 34.5706L73.4004 38L91.8149 18.7843C91.6056 19.1835 91.4487 19.7097 91.3441 20.3629C91.2743 20.9798 91.2394 21.5968 91.2394 22.2137V37.1835L96 32.2843V11H75.7545Z"></path>
+            <rect fill="var(--color-text-base)" x="58" y="58" width="50" height="50" rx="6.875"></rect>
+          </svg>
+        </a>
+
+        <nav class="nav" id="page-nav" aria-label="Dashboard pages"></nav>
+
+        <div class="theme-picker">
+          <button type="button" id="btn-settings" class="theme-preset" aria-label="UnBoard settings and connection" title="UnBoard settings">
+            <span class="theme-color theme-color-primary" aria-hidden="true"></span>
+            <span class="theme-color theme-color-positive" aria-hidden="true"></span>
+            <span class="theme-color theme-color-negative" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="content-bounds grow">
+      <main class="page" id="page" aria-live="polite">
+        <h1 id="page-heading" class="visually-hidden">Home</h1>
+        <div id="status-banner" class="status-banner" hidden role="status"></div>
+        <div class="page-content" id="page-content">
+          <div id="page-columns" class="page-columns"></div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <div>
+        <span class="size-h3 color-highlight">UnBoard</span>
+        <span id="footer-version" class="color-subdue">v0.1.0</span>
+      </div>
+      <div id="footer-mode" class="footer-sub" hidden></div>
+    </footer>
+  </div>
+
+  <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <form method="dialog" class="settings-form" id="settings-form">
+      <div class="settings-header">
+        <h2 id="settings-title">UnBoard Settings</h2>
+        <button type="submit" value="cancel" class="settings-close-btn" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <label class="field-label" for="api-url-input">Dashboard API Address</label>
+        <input
+          id="api-url-input"
+          class="field-input"
+          type="url"
+          inputmode="url"
+          placeholder="http://127.0.0.1:6868"
+        >
+        <p class="field-hint">
+          Point the extension at your running UnBoard Rust server (e.g. http://127.0.0.1:6868 or your LAN/Tailscale URL).
+        </p>
+
+        <div id="connection-status" class="connection-status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="settings-footer">
+        <button type="button" id="btn-test-api" class="btn btn-secondary">Test</button>
+        <button type="button" id="btn-reload-config" class="btn btn-secondary">Reload</button>
+        <button type="button" id="btn-refresh-all" class="btn btn-secondary">Refresh</button>
+        <span class="spacer"></span>
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="btn-save-api" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="./ext-bridge.js"></script>
+  <script type="module" src="./app/js/app.js"></script>
+</body>
+</html>

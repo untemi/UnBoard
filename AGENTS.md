@@ -52,6 +52,7 @@ The default visual design targets **1:1 parity with [Glance](https://github.com/
 - **NEVER edit `extension/app/` directly.** Edit files in `web/` and always run `./scripts/sync-extension.sh` afterward. CI enforces `git diff --exit-code extension/app`.
 - **NO server auto-updater / update system.** The extension flags version mismatches between `chrome.runtime.getManifest().version` and server `version` (`/api/health`, `/api/dashboard`) for visibility only.
 - **Keep `Cargo.toml` and `extension/manifest.json` versions identical.** Both CI and the release workflow enforce exact parity (and release tags `vX.Y.Z` must match `X.Y.Z`).
+- **Write unslopped release notes in `CHANGELOG.md` for every release.** Before creating a `vX.Y.Z` tag, add a `## vX.Y.Z` section to `CHANGELOG.md` following the `unslop` rules (concrete facts, complete active sentences, sentence-case headings, straight quotes, no em/en dashes, no filler adjectives, no bold-label-colon restatements, no emojis). `.github/workflows/release.yml` validates and publishes that section directly as the GitHub Release body.
 - **Always use git properly** with clean, scoped commits — and **always ask the user to confirm the version is complete before creating or pushing a release tag (`v*.*.*`)**.
 
 ## Configuration (TOML)

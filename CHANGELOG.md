@@ -1,0 +1,23 @@
+# Changelog
+
+## Unreleased
+
+- The server stores read RSS item URLs in `read-items.json` and exposes `/api/read-items` so read state stays synced across the web app and the browser extension.
+- Clicking or middle-clicking an RSS entry dims it in both clients, including `magnet:` and proxy links.
+- `README.md` uses direct documentation without filler.
+
+## v0.2.0
+
+- The top-right bar uses a settings gear button that opens a sidebar settings dialog.
+- The settings menu includes visual editors for theme settings, pages, columns, and all eight widget types.
+- The theme panel ships with preloaded color profiles for Tokyo Night, Glance Dark, Glance Light, Catppuccin Mocha, Gruvbox Dark, Nord, Dracula, Rosé Pine, Everforest, and Solarized Dark. You can save custom color profiles under `[theme.presets]`.
+- Saving from the settings menu writes to a sibling `*.override.toml` file and leaves the original configuration file untouched.
+- You can set an optional Argon2id password lock for settings. The server stores the hash in `settings.lock` with `0600` permissions, and the dashboard stays readable without a password.
+
+## v0.1.0
+
+- The Rust Axum server reads TOML configuration from `~/.config/unboard/config.toml` or `./unboard.toml`, reloads on file modification time changes, and caches upstream widget responses per widget.
+- UnBoard includes eight widgets: `clock`, `calendar`, `weather`, `search`, `bookmarks`, `rss`, `releases`, and `videos`.
+- The zero-build ES module frontend matches Glance's layout and styling, bundles JetBrains Mono, and embeds into the server binary through `rust-embed`.
+- The Manifest V3 browser extension overrides the new tab page, caches layout data in `chrome.storage.local`, connects to any configured UnBoard API address, and flags version mismatches between the extension and the server.
+- GitHub Actions workflows run tests on pull requests and build Linux, macOS, Windows, and browser extension archives on version tags.

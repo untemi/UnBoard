@@ -2,7 +2,9 @@ import { normalizeApiUrl } from './utils.js';
 
 const STORAGE_KEY_API = 'unboard_api_url';
 const STORAGE_KEY_CACHE = 'unboard_dashboard_cache';
+const STORAGE_KEY_READ = 'unboard_read_items';
 const SESSION_KEY_TOKEN = 'unboard_settings_token';
+const MAX_LOCAL_READ_ITEMS = 2000;
 
 let memoryToken = '';
 const readItemsSet = new Set();
@@ -173,12 +175,51 @@ export async function fetchWidgetData(widgetId, { refresh = false } = {}) {
   return payload;
 }
 
-export function hydrateReadItems(urls) {
+async function persistLocalReadItems() {
+  const arr = Array.from(readItemsSet).slice(-MAX_LOCAL_READ_ITEMS);
+  const bridge = getBridge();
+  if (bridge && typeof bridge.setLocalReadItems === 'function') {
+    await bridge.setLocalReadItems(arr);
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY_READ, JSON.stringify(arr));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function loadLocalReadItems() {
+  const bridge = getBridge();
+  if (bridge && typeof bridge.getLocalReadItems === 'function') {
+    const items = await bridge.getLocalReadItems();
+    hydrateReadItems(items, { persist: false });
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_READ);
+    if (raw) {
+      hydrateReadItems(JSON.parse(raw), { persist: false });
+    }
+  } catch {
+    // Ignore malformed local storage
+  }
+}
+
+export function hydrateReadItems(urls, { persist = true } = {}) {
   if (!Array.isArray(urls)) return;
+  let changed = false;
   for (const u of urls) {
     if (typeof u === 'string' && u.trim()) {
-      readItemsSet.add(u.trim());
+      const trimmed = u.trim();
+      if (!readItemsSet.has(trimmed)) {
+        readItemsSet.add(trimmed);
+        changed = true;
+      }
     }
+  }
+  if (changed && persist) {
+    persistLocalReadItems();
   }
 }
 
@@ -190,7 +231,6 @@ export function isItemRead(url) {
 export async function fetchReadItems() {
   const res = await requestJson('/api/read-items');
   if (Array.isArray(res.items)) {
-    readItemsSet.clear();
     hydrateReadItems(res.items);
   }
   return readItemsSet;
@@ -201,16 +241,16 @@ export async function markItemRead(url) {
   const trimmed = url.trim();
   if (!trimmed) return;
   readItemsSet.add(trimmed);
+  await persistLocalReadItems();
   try {
     const base = await getApiBaseUrl();
     await fetch(buildUrl(base, '/api/read-items'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ url: trimmed }),
-      keepalive: true,
     });
   } catch {
-    // Keep optimistic local read state even if server is briefly unreachable
+    // Local storage already persisted read state even if server is offline/older
   }
 }
 

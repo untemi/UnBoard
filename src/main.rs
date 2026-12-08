@@ -64,9 +64,12 @@ async fn serve_static(State(web): State<Arc<WebState>>, uri: Uri) -> Response {
         raw_path
     };
 
-    // Guard against path traversal
+    // Guard against path traversal and never serve SPA HTML for unknown /api/* routes
     if requested.contains("..") {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if requested == "api" || requested.starts_with("api/") {
+        return StatusCode::NOT_FOUND.into_response();
     }
 
     if let Some(ref dir) = web.web_dir {

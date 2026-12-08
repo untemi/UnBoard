@@ -1,6 +1,7 @@
 const DEFAULT_API_URL = 'http://127.0.0.1:6868';
 const KEY_API_URL = 'apiUrl';
 const KEY_DASHBOARD_CACHE = 'dashboardCache';
+const KEY_READ_ITEMS = 'readItems';
 
 function toOriginPattern(rawUrl) {
   try {
@@ -51,6 +52,32 @@ globalThis.UNBOARD_EXT_BRIDGE = {
     } catch {
       // Ignore quota errors
     }
+  },
+
+  async getLocalReadItems() {
+    try {
+      const result = await chrome.storage.local.get(KEY_READ_ITEMS);
+      return Array.isArray(result[KEY_READ_ITEMS]) ? result[KEY_READ_ITEMS] : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async setLocalReadItems(items) {
+    try {
+      await chrome.storage.local.set({ [KEY_READ_ITEMS]: items });
+    } catch {
+      // Ignore quota errors
+    }
+  },
+
+  onReadItemsChanged(callback) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'local' && changes[KEY_READ_ITEMS]) {
+        const val = changes[KEY_READ_ITEMS].newValue;
+        if (Array.isArray(val)) callback(val);
+      }
+    });
   },
 
   async ensureHostPermission(rawUrl) {

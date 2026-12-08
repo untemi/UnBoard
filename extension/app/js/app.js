@@ -8,6 +8,7 @@ import {
   hydrateReadItems,
   isExtensionMode,
   isItemRead,
+  loadLocalReadItems,
   setSettingsToken,
 } from './api.js';
 import { createSettingsController } from './settings.js';
@@ -316,6 +317,7 @@ function applyReadClassesInDom() {
 
 async function boot({ forceRefresh = false } = {}) {
   footerModeEl.hidden = true;
+  await loadLocalReadItems();
 
   if (!dashboardState) {
     const cached = await getCachedDashboard();
@@ -403,6 +405,13 @@ if (globalThis.UNBOARD_EXT_BRIDGE && typeof globalThis.UNBOARD_EXT_BRIDGE.onApiU
     dashboardState = null;
     setSettingsToken('');
     await boot({ forceRefresh: true });
+  });
+}
+
+if (globalThis.UNBOARD_EXT_BRIDGE && typeof globalThis.UNBOARD_EXT_BRIDGE.onReadItemsChanged === 'function') {
+  globalThis.UNBOARD_EXT_BRIDGE.onReadItemsChanged((items) => {
+    hydrateReadItems(items, { persist: false });
+    applyReadClassesInDom();
   });
 }
 

@@ -75,20 +75,22 @@ impl ReadItemsStore {
             guard.order.iter().cloned().collect()
         };
 
-        self.persist(&snapshot)?;
+        self.persist(&snapshot).await?;
         Ok(true)
     }
 
-    fn persist(&self, items: &[String]) -> Result<(), String> {
+    async fn persist(&self, items: &[String]) -> Result<(), String> {
         if let Some(parent) = self.file_path.parent() {
             if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
+                tokio::fs::create_dir_all(parent)
+                    .await
                     .map_err(|e| format!("Failed to create read-items directory: {e}"))?;
             }
         }
         let json = serde_json::to_string(items)
             .map_err(|e| format!("Failed to serialize read items: {e}"))?;
-        std::fs::write(&self.file_path, json)
+        tokio::fs::write(&self.file_path, json)
+            .await
             .map_err(|e| format!("Failed to write read items: {e}"))
     }
 }

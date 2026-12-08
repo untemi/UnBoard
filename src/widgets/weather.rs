@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::WeatherSpec;
-use crate::widgets::{WidgetContext, WidgetError};
+use crate::widgets::{CachedGeoLocation, WidgetContext, WidgetError};
 
 #[derive(Debug, Deserialize)]
 struct GeocodeResponse {
@@ -72,7 +72,12 @@ struct WeatherPayload {
     slots: Vec<WeatherSlot>,
 }
 
-async fn geocode(location: &str, ctx: &WidgetContext) -> Result<GeocodeResult, WidgetError> {
+async fn geocode(location: &str, ctx: &WidgetContext) -> Result<CachedGeoLocation, WidgetError> {
+    let cache_key = location.trim().to_ascii_lowercase();
+    if let Some(cached) = ctx.get_cached_geocode(&cache_key).await {
+        return Ok(cached);
+    }
+
     let parts: Vec<&str> = location
         .split(',')
         .map(str::trim)
@@ -102,43 +107,53 @@ async fn geocode(location: &str, ctx: &WidgetContext) -> Result<GeocodeResult, W
         .await?;
     let results = resp.results.unwrap_or_default();
 
-    if let Some(hint) = country_hint {
+    let resolved = if let Some(hint) = country_hint {
         if let Some(matched) = results.into_iter().find(|r| {
             r.country
                 .as_deref()
                 .map(|c| c.to_ascii_lowercase().contains(&hint))
                 .unwrap_or(false)
         }) {
-            return Ok(matched);
+            matched
+        } else {
+            let full_url = reqwest::Url::parse_with_params(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                &[
+                    ("name", location),
+                    ("count", "1"),
+                    ("language", "en"),
+                    ("format", "json"),
+                ],
+            )
+            .map_err(|e| WidgetError::Upstream(e.to_string()))?;
+            let full_resp: GeocodeResponse = ctx
+                .http
+                .get(full_url)
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            full_resp
+                .results
+                .and_then(|mut r| r.drain(..).next())
+                .ok_or_else(|| WidgetError::Upstream(format!("Location not found: {location}")))?
         }
-        let full_url = reqwest::Url::parse_with_params(
-            "https://geocoding-api.open-meteo.com/v1/search",
-            &[
-                ("name", location),
-                ("count", "1"),
-                ("language", "en"),
-                ("format", "json"),
-            ],
-        )
-        .map_err(|e| WidgetError::Upstream(e.to_string()))?;
-        let full_resp: GeocodeResponse = ctx
-            .http
-            .get(full_url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        return full_resp
-            .results
-            .and_then(|mut r| r.drain(..).next())
-            .ok_or_else(|| WidgetError::Upstream(format!("Location not found: {location}")));
-    }
+    } else {
+        results
+            .into_iter()
+            .next()
+            .ok_or_else(|| WidgetError::Upstream(format!("Location not found: {location}")))?
+    };
 
-    results
-        .into_iter()
-        .next()
-        .ok_or_else(|| WidgetError::Upstream(format!("Location not found: {location}")))
+    let geo = CachedGeoLocation {
+        name: resolved.name,
+        country: resolved.country,
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+    };
+    ctx.set_cached_geocode(cache_key, geo.clone()).await;
+    Ok(geo)
 }
 
 fn parse_iso_hour(iso: &str) -> u32 {

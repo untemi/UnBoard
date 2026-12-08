@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
@@ -662,10 +662,18 @@ pub fn resolve_default_config_path(explicit: Option<PathBuf>) -> Option<PathBuf>
     candidates.into_iter().flatten().find(|p| p.exists())
 }
 
+const MTIME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+struct LiveConfigInner {
+    cfg: Arc<DashboardConfig>,
+    mtimes: (Option<SystemTime>, Option<SystemTime>),
+    last_checked: Instant,
+}
+
 pub struct LiveConfig {
     base_path: PathBuf,
     override_path: PathBuf,
-    inner: RwLock<(Arc<DashboardConfig>, (Option<SystemTime>, Option<SystemTime>))>,
+    inner: RwLock<LiveConfigInner>,
 }
 
 impl LiveConfig {
@@ -681,7 +689,11 @@ impl LiveConfig {
         Ok(Self {
             base_path,
             override_path,
-            inner: RwLock::new((Arc::new(cfg), mtimes)),
+            inner: RwLock::new(LiveConfigInner {
+                cfg: Arc::new(cfg),
+                mtimes,
+                last_checked: Instant::now(),
+            }),
         })
     }
 
@@ -740,7 +752,9 @@ impl LiveConfig {
         let mtimes = Self::read_mtimes(&self.base_path, &self.override_path);
         let arc = Arc::new(parsed);
         let mut guard = self.inner.write().await;
-        *guard = (Arc::clone(&arc), mtimes);
+        guard.cfg = Arc::clone(&arc);
+        guard.mtimes = mtimes;
+        guard.last_checked = Instant::now();
         tracing::info!("Saved override config to {}", self.override_path.display());
         Ok(arc)
     }
@@ -769,19 +783,22 @@ impl LiveConfig {
     }
 
     /// Returns the latest config, automatically reloading if base or override mtime changed.
+    /// Throttles filesystem stat() checks to at most once per second under burst traffic.
     pub async fn get(&self) -> Arc<DashboardConfig> {
-        let disk_mtimes = Self::read_mtimes(&self.base_path, &self.override_path);
-
+        let now = Instant::now();
         {
             let guard = self.inner.read().await;
-            if guard.1 == disk_mtimes {
-                return Arc::clone(&guard.0);
+            if now.duration_since(guard.last_checked) < MTIME_CHECK_INTERVAL {
+                return Arc::clone(&guard.cfg);
             }
         }
 
+        let disk_mtimes = Self::read_mtimes(&self.base_path, &self.override_path);
+
         let mut guard = self.inner.write().await;
-        if guard.1 == disk_mtimes {
-            return Arc::clone(&guard.0);
+        guard.last_checked = now;
+        if guard.mtimes == disk_mtimes {
+            return Arc::clone(&guard.cfg);
         }
 
         let active = self.active_path();
@@ -789,13 +806,14 @@ impl LiveConfig {
             Ok(new_cfg) => {
                 tracing::info!("Reloaded config from {}", active.display());
                 let arc = Arc::new(new_cfg);
-                *guard = (Arc::clone(&arc), disk_mtimes);
+                guard.cfg = Arc::clone(&arc);
+                guard.mtimes = disk_mtimes;
                 arc
             }
             Err(err) => {
                 tracing::warn!("Config reload failed, keeping previous config: {err}");
-                guard.1 = disk_mtimes;
-                Arc::clone(&guard.0)
+                guard.mtimes = disk_mtimes;
+                Arc::clone(&guard.cfg)
             }
         }
     }
@@ -805,7 +823,9 @@ impl LiveConfig {
         let new_cfg = load_config_from_path(self.active_path())?;
         let arc = Arc::new(new_cfg);
         let mut guard = self.inner.write().await;
-        *guard = (Arc::clone(&arc), disk_mtimes);
+        guard.cfg = Arc::clone(&arc);
+        guard.mtimes = disk_mtimes;
+        guard.last_checked = Instant::now();
         Ok(arc)
     }
 }

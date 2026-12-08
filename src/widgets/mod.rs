@@ -3,8 +3,13 @@ pub mod rss;
 pub mod videos;
 pub mod weather;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
 use serde_json::Value;
 use thiserror::Error;
+use tokio::sync::RwLock;
 
 use crate::config::WidgetSpec;
 
@@ -18,19 +23,51 @@ pub enum WidgetError {
     NotServerBacked(String),
 }
 
+#[derive(Debug, Clone)]
+pub struct CachedGeoLocation {
+    pub name: String,
+    pub country: Option<String>,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
 #[derive(Clone)]
 pub struct WidgetContext {
     pub http: reqwest::Client,
+    geocode_cache: Arc<RwLock<HashMap<String, CachedGeoLocation>>>,
 }
 
 impl WidgetContext {
     pub fn new() -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
-            .user_agent("UnBoard/0.1 (+https://github.com/unboard)")
-            .timeout(std::time::Duration::from_secs(12))
-            .connect_timeout(std::time::Duration::from_secs(5))
+            .user_agent(concat!(
+                "UnBoard/",
+                env!("CARGO_PKG_VERSION"),
+                " (+https://github.com/untemi/UnBoard)"
+            ))
+            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(5))
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(8)
+            .pool_idle_timeout(Duration::from_secs(90))
             .build()?;
-        Ok(Self { http })
+        Ok(Self {
+            http,
+            geocode_cache: Arc::new(RwLock::new(HashMap::new())),
+        })
+    }
+
+    pub async fn get_cached_geocode(&self, location_key: &str) -> Option<CachedGeoLocation> {
+        let guard = self.geocode_cache.read().await;
+        guard.get(location_key).cloned()
+    }
+
+    pub async fn set_cached_geocode(&self, location_key: String, geo: CachedGeoLocation) {
+        let mut guard = self.geocode_cache.write().await;
+        if guard.len() > 256 {
+            guard.clear();
+        }
+        guard.insert(location_key, geo);
     }
 }
 

@@ -106,6 +106,10 @@ pub async fn fetch(spec: &VideosSpec, ctx: &WidgetContext) -> Result<Value, Widg
         }
     }
 
+    if videos.is_empty() && !errors.is_empty() {
+        return Err(WidgetError::Upstream(errors.join("; ")));
+    }
+
     videos.sort_by(|a, b| b.published_at.unwrap_or(0).cmp(&a.published_at.unwrap_or(0)));
     videos.truncate(spec.limit);
 

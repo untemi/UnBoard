@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,11 +7,12 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
+use tokio::task::JoinSet;
 
 use crate::auth::SettingsLock;
-use crate::cache::WidgetCache;
-use crate::config::{LiveConfig, RawConfig};
+use crate::cache::{CacheLookup, CachedPayload, RefreshLease, WidgetCache};
+use crate::config::{LiveConfig, RawConfig, ResolvedWidget};
 use crate::read_items::ReadItemsStore;
 use crate::widgets::{fetch_widget_data, WidgetContext};
 
@@ -24,6 +26,14 @@ pub struct AppState {
 
 #[derive(Debug, Deserialize)]
 pub struct WidgetQuery {
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchWidgetQuery {
+    #[serde(default)]
+    pub ids: Option<String>,
     #[serde(default)]
     pub refresh: bool,
 }
@@ -125,13 +135,160 @@ pub async fn mark_item_read(
     }
 }
 
+async fn fetch_and_cache_dedup(
+    state: &Arc<AppState>,
+    widget: &ResolvedWidget,
+) -> Result<CachedPayload, String> {
+    match state.cache.acquire_refresh(&widget.id) {
+        RefreshLease::Leader(guard) => {
+            let expected_gen = state.cache.generation();
+            let result = match fetch_widget_data(&widget.spec, &state.widget_ctx).await {
+                Ok(data) => {
+                    let ttl = Duration::from_secs(widget.cache_secs.max(15));
+                    let saved = state
+                        .cache
+                        .set_for_generation(widget.id.clone(), data, ttl, expected_gen)
+                        .await;
+                    Ok(saved)
+                }
+                Err(err) => Err(err.to_string()),
+            };
+            guard.finish(result.clone());
+            result
+        }
+        RefreshLease::Follower(mut rx) => match rx.recv().await {
+            Ok(res) => res,
+            Err(_) => {
+                // Leader dropped or lagged; fall back to a direct fetch
+                let expected_gen = state.cache.generation();
+                let data = fetch_widget_data(&widget.spec, &state.widget_ctx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let ttl = Duration::from_secs(widget.cache_secs.max(15));
+                Ok(state
+                    .cache
+                    .set_for_generation(widget.id.clone(), data, ttl, expected_gen)
+                    .await)
+            }
+        },
+    }
+}
+
+async fn resolve_widget_payload(
+    state: &Arc<AppState>,
+    widget: &ResolvedWidget,
+    force_refresh: bool,
+) -> Result<Value, String> {
+    if !widget.needs_fetch {
+        return Ok(json!({
+            "id": widget.id,
+            "type": widget.widget_type,
+            "cached": false,
+            "stale": false,
+            "fetched_at": chrono::Utc::now().timestamp(),
+            "data": widget.config,
+        }));
+    }
+
+    if !force_refresh && widget.cache_secs > 0 {
+        match state.cache.lookup(&widget.id).await {
+            CacheLookup::Fresh(hit) => {
+                return Ok(json!({
+                    "id": widget.id,
+                    "type": widget.widget_type,
+                    "cached": hit.cached,
+                    "stale": hit.stale,
+                    "fetched_at": hit.fetched_at_unix,
+                    "data": hit.value,
+                }));
+            }
+            CacheLookup::Stale(stale) => {
+                // Stale-while-revalidate: serve immediately and refresh once in background
+                let bg_state = Arc::clone(state);
+                let bg_widget = widget.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = fetch_and_cache_dedup(&bg_state, &bg_widget).await {
+                        tracing::warn!(
+                            "Background refresh for widget `{}` failed: {err}",
+                            bg_widget.id
+                        );
+                    }
+                });
+                return Ok(json!({
+                    "id": widget.id,
+                    "type": widget.widget_type,
+                    "cached": stale.cached,
+                    "stale": stale.stale,
+                    "fetched_at": stale.fetched_at_unix,
+                    "data": stale.value,
+                }));
+            }
+            CacheLookup::Miss => {}
+        }
+    }
+
+    match fetch_and_cache_dedup(state, widget).await {
+        Ok(saved) => Ok(json!({
+            "id": widget.id,
+            "type": widget.widget_type,
+            "cached": saved.cached,
+            "stale": saved.stale,
+            "fetched_at": saved.fetched_at_unix,
+            "data": saved.value,
+        })),
+        Err(err) => {
+            tracing::warn!("Widget `{}` fetch error: {err}", widget.id);
+            if let Some(stale) = state.cache.get_stale(&widget.id).await {
+                return Ok(json!({
+                    "id": widget.id,
+                    "type": widget.widget_type,
+                    "cached": stale.cached,
+                    "stale": stale.stale,
+                    "error": err,
+                    "fetched_at": stale.fetched_at_unix,
+                    "data": stale.value,
+                }));
+            }
+            Err(err)
+        }
+    }
+}
+
+pub fn prewarm_widgets(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let cfg = state.config.get().await;
+        let targets: Vec<ResolvedWidget> = cfg
+            .widgets_by_id
+            .values()
+            .filter(|w| w.needs_fetch)
+            .cloned()
+            .collect();
+
+        if targets.is_empty() {
+            return;
+        }
+
+        let mut set = JoinSet::new();
+        for widget in targets {
+            let st = Arc::clone(&state);
+            set.spawn(async move {
+                if let Err(err) = fetch_and_cache_dedup(&st, &widget).await {
+                    tracing::debug!("Pre-warm for widget `{}` failed: {err}", widget.id);
+                }
+            });
+        }
+
+        while set.join_next().await.is_some() {}
+    });
+}
+
 pub async fn widget_data(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(query): Query<WidgetQuery>,
 ) -> impl IntoResponse {
     let cfg = state.config.get().await;
-    let Some(widget) = cfg.widgets_by_id.get(&id) else {
+    let Some(widget) = cfg.widgets_by_id.get(&id).cloned() else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": format!("Widget `{id}` not found") })),
@@ -139,56 +296,68 @@ pub async fn widget_data(
             .into_response();
     };
 
-    if !widget.needs_fetch {
-        return Json(json!({
-            "id": widget.id,
-            "type": widget.widget_type,
-            "cached": false,
-            "fetched_at": chrono::Utc::now().timestamp(),
-            "data": widget.config,
-        }))
-        .into_response();
-    }
-
-    if !query.refresh && widget.cache_secs > 0 {
-        if let Some(hit) = state.cache.get(&id).await {
-            return Json(json!({
-                "id": widget.id,
-                "type": widget.widget_type,
-                "cached": hit.cached,
-                "fetched_at": hit.fetched_at_unix,
-                "data": hit.value,
-            }))
-            .into_response();
-        }
-    }
-
-    match fetch_widget_data(&widget.spec, &state.widget_ctx).await {
-        Ok(data) => {
-            let ttl = Duration::from_secs(widget.cache_secs.max(15));
-            let saved = state.cache.set(id.clone(), data, ttl).await;
+    match resolve_widget_payload(&state, &widget, query.refresh).await {
+        Ok(payload) => Json(payload).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
             Json(json!({
                 "id": widget.id,
                 "type": widget.widget_type,
-                "cached": saved.cached,
-                "fetched_at": saved.fetched_at_unix,
-                "data": saved.value,
-            }))
-            .into_response()
-        }
-        Err(err) => {
-            tracing::warn!("Widget `{id}` fetch error: {err}");
-            (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({
-                    "id": widget.id,
-                    "type": widget.widget_type,
-                    "error": err.to_string(),
-                })),
-            )
-                .into_response()
+                "error": err,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn widgets_batch(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<BatchWidgetQuery>,
+) -> impl IntoResponse {
+    let cfg = state.config.get().await;
+    let targets: Vec<ResolvedWidget> = if let Some(ref raw_ids) = query.ids {
+        raw_ids
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter_map(|id| cfg.widgets_by_id.get(id).cloned())
+            .collect()
+    } else {
+        cfg.widgets_by_id
+            .values()
+            .filter(|w| w.needs_fetch)
+            .cloned()
+            .collect()
+    };
+
+    let mut set = JoinSet::new();
+    for widget in targets {
+        let st = Arc::clone(&state);
+        let refresh = query.refresh;
+        set.spawn(async move {
+            let id = widget.id.clone();
+            let widget_type = widget.widget_type.clone();
+            let entry = match resolve_widget_payload(&st, &widget, refresh).await {
+                Ok(payload) => payload,
+                Err(err) => json!({
+                    "id": id,
+                    "type": widget_type,
+                    "stale": true,
+                    "error": err,
+                }),
+            };
+            (id, entry)
+        });
+    }
+
+    let mut results = HashMap::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((id, payload)) = joined {
+            results.insert(id, payload);
         }
     }
+
+    Json(json!({ "widgets": results }))
 }
 
 pub async fn reload(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
@@ -199,6 +368,7 @@ pub async fn reload(State(state): State<Arc<AppState>>, headers: HeaderMap) -> i
     match state.config.force_reload().await {
         Ok(cfg) => {
             state.cache.clear().await;
+            prewarm_widgets(Arc::clone(&state));
             Json(json!({
                 "status": "reloaded",
                 "pages": cfg.pages.len(),
@@ -292,6 +462,7 @@ pub async fn settings_save_config(
     match result {
         Ok(cfg) => {
             state.cache.clear().await;
+            prewarm_widgets(Arc::clone(&state));
             Json(json!({
                 "status": "saved",
                 "has_override": true,
@@ -319,6 +490,7 @@ pub async fn settings_reset_override(
     match state.config.reset_override().await {
         Ok(cfg) => {
             state.cache.clear().await;
+            prewarm_widgets(Arc::clone(&state));
             let config_raw = state.config.read_active_raw().ok().map(|(c, _)| c);
             Json(json!({
                 "status": "reset",

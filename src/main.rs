@@ -108,6 +108,8 @@ fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let cache_ctrl = if path == "index.html" {
         "no-cache"
+    } else if path.starts_with("fonts/") || path.starts_with("icons/") {
+        "public, max-age=86400"
     } else {
         "public, max-age=300"
     };
@@ -160,6 +162,8 @@ async fn main() {
         read_items,
     });
 
+    api::prewarm_widgets(Arc::clone(&app_state));
+
     let web_state = Arc::new(WebState {
         web_dir: cli.web_dir,
     });
@@ -178,6 +182,7 @@ async fn main() {
     let api_router = Router::new()
         .route("/health", get(api::health))
         .route("/dashboard", get(api::dashboard))
+        .route("/widgets", get(api::widgets_batch))
         .route("/widgets/{id}", get(api::widget_data))
         .route(
             "/read-items",

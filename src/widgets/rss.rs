@@ -130,6 +130,10 @@ pub async fn fetch(spec: &RssSpec, ctx: &WidgetContext) -> Result<Value, WidgetE
         }
     }
 
+    if all_items.is_empty() && !errors.is_empty() {
+        return Err(WidgetError::Upstream(errors.join("; ")));
+    }
+
     if spec.preserve_order {
         all_items.sort_by_key(|item| item.order_hint);
     } else {

@@ -177,6 +177,10 @@ pub async fn fetch(spec: &ReleasesSpec, ctx: &WidgetContext) -> Result<Value, Wi
         }
     }
 
+    if releases.is_empty() && !errors.is_empty() {
+        return Err(WidgetError::Upstream(errors.join("; ")));
+    }
+
     releases.sort_by(|a, b| {
         b.published_at
             .unwrap_or(0)

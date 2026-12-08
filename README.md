@@ -53,6 +53,10 @@ CLI / Environment options:
 - `GET /api/dashboard` — resolved theme, pages, columns, and widget metadata
 - `GET /api/widgets/{id}` — live/cached widget payload (`?refresh=true` bypasses cache)
 - `POST /api/reload` — force config reload and clear widget cache
+- `GET /api/settings/status` — lock, auth, and override status
+- `GET / PUT /api/settings/config` — read active TOML or save to `<name>.override.toml` (never modifies original config)
+- `DELETE /api/settings/override` — remove override and revert to original config
+- `POST /api/settings/unlock`, `POST /api/settings/lock`, `POST / DELETE /api/settings/password` — optional Argon2id password lock (`settings.lock`)
 
 ## Releases
 

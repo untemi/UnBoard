@@ -15,8 +15,9 @@ The default visual design targets **1:1 parity with [Glance](https://github.com/
 ```text
 ├── src/
 │   ├── main.rs            # CLI (clap), Axum router, CORS, embedded/disk static serving
-│   ├── api.rs             # /api/health, /api/dashboard, /api/widgets/{id}, /api/reload
-│   ├── config.rs          # TOML config schema, XDG lookup, mtime hot-reload, WidgetSpec
+│   ├── api.rs             # /api/health, /api/dashboard, /api/widgets/{id}, /api/reload, /api/settings/*
+│   ├── auth.rs            # Optional Argon2id settings password lock (settings.lock) & session tokens
+│   ├── config.rs          # TOML config schema, base + *.override.toml support, XDG lookup, mtime hot-reload
 │   ├── cache.rs           # In-memory concurrent per-widget TTL cache
 │   └── widgets/           # Server-backed widgets (weather, rss, releases, videos)
 ├── web/
@@ -60,7 +61,7 @@ Default lookup order (`src/config.rs`):
 3. `$HOME/.config/unboard/config.toml`
 4. `./unboard.toml`
 
-CLI/env overrides: `--host` (`UNBOARD_HOST`), `--port` (`UNBOARD_PORT`, default `6868`), `--web-dir` (`UNBOARD_WEB_DIR` to serve `web/` live from disk during frontend development). Config changes auto-reload via file mtime check without restarting the server.
+CLI/env overrides: `--host` (`UNBOARD_HOST`), `--port` (`UNBOARD_PORT`, default `6868`), `--web-dir` (`UNBOARD_WEB_DIR` to serve `web/` live from disk during frontend development). Config changes auto-reload via file mtime check without restarting the server. Edits made via the Settings UI write to a sibling `<stem>.override.toml` file (leaving the original config untouched), and optional settings lock stores an Argon2id PHC hash in `settings.lock` (`0600`).
 
 ## Frontend & Extension Guidelines
 

@@ -18,6 +18,124 @@ import {
 import { applyTheme } from './theme.js';
 import { el, parseHslTriplet, svgIcon } from './utils.js';
 
+const BUILTIN_THEME_PROFILES = [
+  {
+    name: 'Tokyo Night',
+    'background-color': '235 18 12',
+    'primary-color': '220 88 72',
+    'positive-color': '105 72 61',
+    'negative-color': '348 88 72',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Glance Dark',
+    'background-color': '240 8 9',
+    'primary-color': '43 50 70',
+    'positive-color': '43 50 70',
+    'negative-color': '0 70 70',
+    'contrast-multiplier': 1.0,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Glance Light',
+    'background-color': '240 13 95',
+    'primary-color': '230 100 30',
+    'positive-color': '140 60 35',
+    'negative-color': '0 70 50',
+    'contrast-multiplier': 1.0,
+    'text-saturation-multiplier': 1.0,
+    light: true,
+  },
+  {
+    name: 'Catppuccin Mocha',
+    'background-color': '240 21 15',
+    'primary-color': '267 84 81',
+    'positive-color': '115 54 76',
+    'negative-color': '343 81 75',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Gruvbox Dark',
+    'background-color': '0 0 16',
+    'primary-color': '42 95 58',
+    'positive-color': '61 66 44',
+    'negative-color': '6 96 59',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Nord',
+    'background-color': '220 16 22',
+    'primary-color': '193 43 67',
+    'positive-color': '92 28 65',
+    'negative-color': '354 42 56',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Dracula',
+    'background-color': '231 15 18',
+    'primary-color': '265 89 78',
+    'positive-color': '135 94 65',
+    'negative-color': '0 100 67',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Rosé Pine',
+    'background-color': '249 22 12',
+    'primary-color': '2 55 83',
+    'positive-color': '189 43 73',
+    'negative-color': '343 76 68',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Everforest',
+    'background-color': '200 13 20',
+    'primary-color': '90 36 66',
+    'positive-color': '90 36 66',
+    'negative-color': '358 68 72',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+  {
+    name: 'Solarized Dark',
+    'background-color': '193 100 11',
+    'primary-color': '205 69 49',
+    'positive-color': '68 100 30',
+    'negative-color': '1 71 52',
+    'contrast-multiplier': 1.1,
+    'text-saturation-multiplier': 1.0,
+    light: false,
+  },
+];
+
+function normalizeHslKey(str) {
+  const p = parseHslTriplet(str);
+  return p ? `${Math.round(p.h)} ${Math.round(p.s)} ${Math.round(p.l)}` : '';
+}
+
+function themeMatchesProfile(theme, profile) {
+  return (
+    normalizeHslKey(theme['background-color']) === normalizeHslKey(profile['background-color']) &&
+    normalizeHslKey(theme['primary-color']) === normalizeHslKey(profile['primary-color']) &&
+    normalizeHslKey(theme['positive-color']) === normalizeHslKey(profile['positive-color']) &&
+    normalizeHslKey(theme['negative-color']) === normalizeHslKey(profile['negative-color']) &&
+    Boolean(theme.light) === Boolean(profile.light)
+  );
+}
+
 const WIDGET_TYPES = [
   { value: 'clock', label: 'Clock' },
   { value: 'calendar', label: 'Calendar' },
@@ -483,6 +601,137 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     }
 
     const theme = draftConfig.theme || (draftConfig.theme = {});
+    if (!theme.presets || typeof theme.presets !== 'object') {
+      theme.presets = {};
+    }
+
+    function applyProfile(profile) {
+      theme['background-color'] = profile['background-color'];
+      theme['primary-color'] = profile['primary-color'];
+      theme['positive-color'] = profile['positive-color'];
+      theme['negative-color'] = profile['negative-color'];
+      theme['contrast-multiplier'] =
+        typeof profile['contrast-multiplier'] === 'number' ? profile['contrast-multiplier'] : 1.1;
+      theme['text-saturation-multiplier'] =
+        typeof profile['text-saturation-multiplier'] === 'number'
+          ? profile['text-saturation-multiplier']
+          : 1.0;
+      theme.light = Boolean(profile.light);
+      applyTheme(theme);
+      markDirty();
+      renderThemePanel();
+    }
+
+    function buildProfileCard(name, profile, { custom = false } = {}) {
+      const isActive = themeMatchesProfile(theme, profile);
+      const bgHex = hslTripletToHex(profile['background-color'], '#191a24');
+      const priHex = hslTripletToHex(profile['primary-color'], '#78a2f7');
+      const posHex = hslTripletToHex(profile['positive-color'], '#7ae453');
+      const negHex = hslTripletToHex(profile['negative-color'], '#f77892');
+
+      const swatch = el(
+        'span',
+        { class: 'theme-profile-swatch', styleVars: { '--p-bg': bgHex }, 'aria-hidden': 'true' },
+        [
+          el('span', { class: 'theme-profile-dot', styleVars: { '--dot-color': priHex } }),
+          el('span', { class: 'theme-profile-dot', styleVars: { '--dot-color': posHex } }),
+          el('span', { class: 'theme-profile-dot', styleVars: { '--dot-color': negHex } }),
+        ],
+      );
+
+      const selectBtn = el(
+        'button',
+        {
+          type: 'button',
+          class: 'theme-profile-btn',
+          'aria-pressed': String(isActive),
+          on: { click: () => applyProfile(profile) },
+        },
+        [swatch, el('span', { class: 'text-truncate', text: name })],
+      );
+
+      const children = [selectBtn];
+      if (custom) {
+        children.push(
+          el('button', {
+            type: 'button',
+            class: 'theme-profile-del',
+            text: '×',
+            'aria-label': `Delete profile ${name}`,
+            title: `Delete ${name}`,
+            on: {
+              click: () => {
+                delete theme.presets[name];
+                markDirty();
+                renderThemePanel();
+              },
+            },
+          }),
+        );
+      }
+
+      return el('div', { class: isActive ? 'theme-profile-item is-active' : 'theme-profile-item' }, children);
+    }
+
+    const profileCards = BUILTIN_THEME_PROFILES.map((p) => buildProfileCard(p.name, p));
+    for (const [customName, customProfile] of Object.entries(theme.presets)) {
+      if (customProfile && typeof customProfile === 'object') {
+        profileCards.push(buildProfileCard(customName, customProfile, { custom: true }));
+      }
+    }
+
+    const newProfileInput = el('input', {
+      type: 'text',
+      class: 'field-input',
+      placeholder: 'Custom profile name...',
+      'aria-label': 'Custom profile name',
+      maxlength: 32,
+    });
+
+    const saveProfileForm = el(
+      'form',
+      {
+        class: 'sub-list-row',
+        on: {
+          submit: (ev) => {
+            ev.preventDefault();
+            const name = newProfileInput.value.trim();
+            if (!name) return;
+            theme.presets[name] = {
+              'background-color': theme['background-color'] || '235 18 12',
+              'primary-color': theme['primary-color'] || '220 88 72',
+              'positive-color': theme['positive-color'] || '105 72 61',
+              'negative-color': theme['negative-color'] || '348 88 72',
+              'contrast-multiplier':
+                typeof theme['contrast-multiplier'] === 'number' ? theme['contrast-multiplier'] : 1.1,
+              'text-saturation-multiplier':
+                typeof theme['text-saturation-multiplier'] === 'number'
+                  ? theme['text-saturation-multiplier']
+                  : 1.0,
+              light: Boolean(theme.light),
+            };
+            newProfileInput.value = '';
+            markDirty();
+            renderThemePanel();
+          },
+        },
+      },
+      [
+        newProfileInput,
+        el('button', { type: 'submit', class: 'btn btn-secondary', text: 'Save Current as Profile' }),
+      ],
+    );
+
+    const profilesGroup = el('section', { class: 'settings-group' }, [
+      el('h3', { class: 'settings-group-title', text: 'Color Profiles' }),
+      el('div', { class: 'settings-card' }, [
+        el('div', { class: 'theme-profiles-grid' }, profileCards),
+        el('div', { class: 'setting-row-stack' }, [
+          el('span', { class: 'field-hint', text: 'Tweak colors below, then save your own custom profile:' }),
+          saveProfileForm,
+        ]),
+      ]),
+    ]);
 
     function colorRow(label, hint, key, fallbackHex) {
       const readout = el('span', { class: 'color-hsl-readout', text: theme[key] || '' });
@@ -589,7 +838,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       ]),
     ]);
 
-    scrollBody.replaceChildren(appearanceGroup, paletteGroup);
+    scrollBody.replaceChildren(profilesGroup, paletteGroup, appearanceGroup);
   }
 
   function renderWidgetFields(widget) {

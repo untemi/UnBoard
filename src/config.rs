@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -44,7 +44,7 @@ fn default_port() -> u16 {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub struct ThemeConfig {
+pub struct ThemePreset {
     #[serde(default = "default_bg_color")]
     pub background_color: String,
     #[serde(default = "default_primary_color")]
@@ -61,6 +61,27 @@ pub struct ThemeConfig {
     pub light: bool,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct ThemeConfig {
+    #[serde(default = "default_bg_color")]
+    pub background_color: String,
+    #[serde(default = "default_primary_color")]
+    pub primary_color: String,
+    #[serde(default = "default_positive_color")]
+    pub positive_color: String,
+    #[serde(default = "default_negative_color")]
+    pub negative_color: String,
+    #[serde(default = "default_contrast_multiplier")]
+    pub contrast_multiplier: f32,
+    #[serde(default = "default_text_sat_multiplier")]
+    pub text_saturation_multiplier: f32,
+    #[serde(default)]
+    pub light: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presets: BTreeMap<String, ThemePreset>,
+}
+
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
@@ -71,6 +92,7 @@ impl Default for ThemeConfig {
             contrast_multiplier: default_contrast_multiplier(),
             text_saturation_multiplier: default_text_sat_multiplier(),
             light: false,
+            presets: BTreeMap::new(),
         }
     }
 }

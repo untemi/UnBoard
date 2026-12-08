@@ -1,0 +1,98 @@
+[server]
+host = "127.0.0.1"
+port = 6868
+
+[theme]
+background-color = "235 18 12"
+primary-color = "220 88 72"
+positive-color = "105 72 61"
+negative-color = "348 88 72"
+contrast-multiplier = 1.1
+
+[[pages]]
+name = "Home"
+
+# --- Left small column ---
+[[pages.columns]]
+size = "small"
+
+[[pages.columns.widgets]]
+type = "clock"
+hour-format = "24h"
+timezones = [
+  { timezone = "Europe/London", label = "UTC" },
+  { timezone = "America/New_York", label = "EST" },
+]
+
+[[pages.columns.widgets]]
+type = "calendar"
+
+[[pages.columns.widgets]]
+type = "weather"
+location = "London, United Kingdom"
+units = "metric"
+
+# --- Center full column ---
+[[pages.columns]]
+size = "full"
+
+[[pages.columns.widgets]]
+type = "search"
+search-engine = "https://duckduckgo.com/?q={QUERY}"
+
+[[pages.columns.widgets]]
+type = "bookmarks"
+title = "Bookmarks"
+
+[[pages.columns.widgets.groups]]
+title = "Development"
+same-tab = true
+links = [
+  { title = "GitHub", url = "https://github.com/", icon = "https://cdn.simpleicons.org/github/ffffff" },
+  { title = "MDN Web Docs", url = "https://developer.mozilla.org/", icon = "https://cdn.simpleicons.org/mdnwebdocs/ffffff" },
+  { title = "Rust Docs", url = "https://doc.rust-lang.org/", icon = "https://cdn.simpleicons.org/rust/ffffff" },
+  { title = "Excalidraw", url = "https://excalidraw.com/", icon = "https://cdn.simpleicons.org/excalidraw/ffffff" },
+]
+
+[[pages.columns.widgets.groups]]
+title = "General"
+same-tab = true
+links = [
+  { title = "Wikipedia", url = "https://www.wikipedia.org/", icon = "https://cdn.simpleicons.org/wikipedia/ffffff" },
+  { title = "Hacker News", url = "https://news.ycombinator.com/", icon = "https://cdn.simpleicons.org/ycombinator/ffffff" },
+  { title = "YouTube", url = "https://www.youtube.com/", icon = "https://cdn.simpleicons.org/youtube/ffffff" },
+]
+
+[[pages.columns.widgets]]
+type = "rss"
+title = "Tech News"
+limit = 10
+collapse-after = 5
+feeds = [
+  { url = "https://blog.rust-lang.org/feed.xml", title = "Rust Blog" },
+  { url = "https://lobste.rs/rss", title = "Lobsters" },
+]
+
+# --- Right small column ---
+[[pages.columns]]
+size = "small"
+
+[[pages.columns.widgets]]
+type = "rss"
+title = "Linux News"
+cache = "15m"
+style = "vertical-list"
+limit = 15
+collapse-after = 5
+feeds = [
+  { url = "https://archlinux.org/feeds/news/", title = "Arch Linux News" },
+]
+
+[[pages.columns.widgets]]
+type = "releases"
+title = "Recent Releases"
+repositories = [
+  "rust-lang/rust",
+  "neovim/neovim",
+  "zed-industries/zed",
+]

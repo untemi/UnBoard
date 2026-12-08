@@ -2,16 +2,19 @@ import {
   fetchDashboard,
   fetchReadItems,
   fetchWidgetData,
-  getApiBaseUrl,
-  getCachedDashboard,
+  fetchWidgetsBatch,
+  getCachedWidgetData,
   getExtensionVersion,
   hydrateReadItems,
+  invalidateApiBaseUrlCache,
   isExtensionMode,
   isItemRead,
-  loadLocalReadItems,
+  loadBootCache,
+  pruneWidgetDataCache,
+  setCachedWidgetData,
+  setCachedWidgetDataBatch,
   setSettingsToken,
 } from './api.js';
-import { createSettingsController } from './settings.js';
 import { applyTheme } from './theme.js';
 import { el, svgIcon } from './utils.js';
 import { getWidgetRenderer, registerWidget } from './widgets/registry.js';
@@ -46,21 +49,34 @@ const settingsDialog = document.getElementById('settings-dialog');
 const FRAMELESS_WIDGETS = new Set(['search']);
 
 let dashboardState = null;
+let lastPagesFingerprint = '';
 let currentPageSlug = null;
 let activeCleanups = [];
 let activeWidgets = new Map();
 let dismissedMismatchKey = null;
+let dashboardOffline = false;
+let settingsControllerPromise = null;
 
-const settings = createSettingsController({
-  dialog: settingsDialog,
-  onConfigSaved: () => boot({ forceRefresh: true }),
-  onApiChanged: () => {
-    dashboardState = null;
-    return boot({ forceRefresh: true });
-  },
-  onRefreshAll: () => refreshAllWidgets(),
-  getLiveTheme: () => dashboardState?.theme || null,
-});
+async function openSettings(section = 'theme') {
+  if (!settingsControllerPromise) {
+    settingsControllerPromise = import('./settings.js').then(({ createSettingsController }) =>
+      createSettingsController({
+        dialog: settingsDialog,
+        onConfigSaved: () => boot({ forceRefresh: true }),
+        onApiChanged: () => {
+          invalidateApiBaseUrlCache();
+          dashboardState = null;
+          lastPagesFingerprint = '';
+          return boot({ forceRefresh: true });
+        },
+        onRefreshAll: () => refreshAllWidgets(),
+        getLiveTheme: () => dashboardState?.theme || null,
+      }),
+    );
+  }
+  const controller = await settingsControllerPromise;
+  await controller.open(section);
+}
 
 function runCleanups() {
   for (const fn of activeCleanups) {
@@ -91,9 +107,9 @@ function getRequestedSlug(pages) {
 function showBanner(
   message,
   {
-    variant = 'error',
-    actionLabel = 'Settings',
-    onAction = () => settings.open('connection'),
+    variant = 'warn',
+    actionLabel = null,
+    onAction = () => openSettings('connection'),
     dismissible = false,
     onDismiss = null,
   } = {},
@@ -169,43 +185,142 @@ function createSkeleton(widgetType) {
     line.style.width = widths[i % widths.length];
     lines.push(line);
   }
-  return el('div', { class: 'widget-skeleton', 'aria-busy': 'true', 'aria-label': 'Loading widget' }, lines);
+  return el(
+    'div',
+    { class: 'widget-skeleton', 'aria-busy': 'true', 'aria-label': 'Loading widget' },
+    lines,
+  );
 }
 
-async function hydrateWidget(widget, contentEl, refreshBtn, { forceRefresh = false } = {}) {
-  const renderer = getWidgetRenderer(widget.type);
-  if (!widget.needs_fetch) {
-    const cleanup = renderer(contentEl, widget, widget.config);
-    if (typeof cleanup === 'function') activeCleanups.push(cleanup);
+function setRefreshButtonState(refreshBtn, widgetTitle, { spinning = false, error = null } = {}) {
+  if (!refreshBtn) return;
+  refreshBtn.classList.toggle('is-spinning', spinning);
+  const hasError = Boolean(error);
+  refreshBtn.classList.toggle('is-error', hasError);
+  const label = hasError
+    ? `Refresh ${widgetTitle} (failed: ${error})`
+    : `Refresh ${widgetTitle}`;
+  refreshBtn.setAttribute('aria-label', label);
+  refreshBtn.title = label;
+}
+
+function renderWidgetPayload(entry, data) {
+  const { widget, contentEl } = entry;
+  const serialized = JSON.stringify(data);
+  if (entry.renderedDataJson === serialized && entry.hasData) {
     return;
   }
+  const renderer = getWidgetRenderer(widget.type);
+  const cleanup = renderer(contentEl, widget, data);
+  if (typeof cleanup === 'function') activeCleanups.push(cleanup);
+  entry.renderedDataJson = serialized;
+  entry.hasData = true;
+}
 
-  if (refreshBtn) refreshBtn.classList.add('is-spinning');
-  if (!contentEl.hasChildNodes() || contentEl.querySelector('.widget-error')) {
+function handleWidgetFailure(entry, errMessage) {
+  const { widget, contentEl, refreshBtn } = entry;
+  setRefreshButtonState(refreshBtn, widget.title, { spinning: false, error: errMessage });
+  // Keep previously rendered cached data completely intact.
+  // Only replace loading skeletons on a brand-new widget with no stored data yet.
+  if (!entry.hasData && contentEl.querySelector('.widget-skeleton')) {
+    contentEl.replaceChildren(
+      el('p', { class: 'color-subdue size-h5', text: 'Waiting for server…' }),
+    );
+  }
+}
+
+async function hydrateSingleWidget(widgetId, { forceRefresh = false } = {}) {
+  const entry = activeWidgets.get(widgetId);
+  if (!entry || !entry.widget.needs_fetch) return;
+
+  const { widget, contentEl, refreshBtn } = entry;
+  setRefreshButtonState(refreshBtn, widget.title, {
+    spinning: true,
+    error: refreshBtn?.classList.contains('is-error') ? 'retrying' : null,
+  });
+
+  if (!entry.hasData && !contentEl.hasChildNodes()) {
     contentEl.replaceChildren(createSkeleton(widget.type));
   }
 
   try {
     const res = await fetchWidgetData(widget.id, { refresh: forceRefresh });
-    const cleanup = renderer(contentEl, widget, res.data);
-    if (typeof cleanup === 'function') activeCleanups.push(cleanup);
+    if (res.data !== undefined) {
+      renderWidgetPayload(entry, res.data);
+      await setCachedWidgetData(widget.id, res.data, res.fetched_at ?? null);
+    }
+
+    if (res.error) {
+      setRefreshButtonState(refreshBtn, widget.title, { spinning: false, error: res.error });
+    } else {
+      setRefreshButtonState(refreshBtn, widget.title, { spinning: false, error: null });
+      if (dashboardOffline) {
+        syncDashboardQuietly();
+      }
+    }
   } catch (err) {
-    const retryBtn = el('button', {
-      type: 'button',
-      class: 'btn btn-secondary',
-      text: 'Retry',
-      on: {
-        click: () => hydrateWidget(widget, contentEl, refreshBtn, { forceRefresh: true }),
-      },
-    });
-    contentEl.replaceChildren(
-      el('div', { class: 'widget-error' }, [
-        el('span', { text: `Failed to load ${widget.title}: ${err.message}` }),
-        el('div', {}, [retryBtn]),
-      ]),
-    );
-  } finally {
-    if (refreshBtn) refreshBtn.classList.remove('is-spinning');
+    handleWidgetFailure(entry, err.message || 'Failed to fetch');
+  }
+}
+
+async function hydratePageWidgets({ forceRefresh = false } = {}) {
+  const serverEntries = [];
+  for (const entry of activeWidgets.values()) {
+    if (entry.widget.needs_fetch) {
+      serverEntries.push(entry);
+    }
+  }
+  if (serverEntries.length === 0) return;
+
+  for (const entry of serverEntries) {
+    if (forceRefresh || entry.refreshBtn?.classList.contains('is-error')) {
+      setRefreshButtonState(entry.refreshBtn, entry.widget.title, {
+        spinning: true,
+        error: entry.refreshBtn?.classList.contains('is-error') ? 'retrying' : null,
+      });
+    }
+  }
+
+  const ids = serverEntries.map((e) => e.widget.id);
+
+  try {
+    const batch = await fetchWidgetsBatch(ids, { refresh: forceRefresh });
+    const cacheUpdates = [];
+
+    for (const entry of serverEntries) {
+      // Skip if page changed mid-flight
+      if (activeWidgets.get(entry.widget.id) !== entry) continue;
+
+      const res = batch[entry.widget.id];
+      if (!res) {
+        handleWidgetFailure(entry, 'Missing widget response');
+        continue;
+      }
+
+      if (res.data !== undefined) {
+        renderWidgetPayload(entry, res.data);
+        cacheUpdates.push([entry.widget.id, { data: res.data, fetched_at: res.fetched_at ?? null }]);
+      }
+
+      if (res.error) {
+        handleWidgetFailure(entry, res.error);
+      } else {
+        setRefreshButtonState(entry.refreshBtn, entry.widget.title, {
+          spinning: false,
+          error: null,
+        });
+      }
+    }
+
+    if (cacheUpdates.length > 0) {
+      await setCachedWidgetDataBatch(cacheUpdates);
+    }
+  } catch (err) {
+    const message = err.message || 'Failed to fetch';
+    for (const entry of serverEntries) {
+      if (activeWidgets.get(entry.widget.id) !== entry) continue;
+      handleWidgetFailure(entry, message);
+    }
   }
 }
 
@@ -235,7 +350,7 @@ function renderNav(pages, activeSlug) {
   navEl.replaceChildren(...links);
 }
 
-function renderPage(slug, { forceRefresh = false } = {}) {
+function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
   if (!dashboardState || !Array.isArray(dashboardState.pages)) return;
   const page = dashboardState.pages.find((p) => p.slug === slug) || dashboardState.pages[0];
   if (!page) return;
@@ -247,7 +362,6 @@ function renderPage(slug, { forceRefresh = false } = {}) {
   renderNav(dashboardState.pages, page.slug);
 
   const colNodes = [];
-  const fetchTasks = [];
 
   for (const col of page.columns || []) {
     const colClass =
@@ -285,20 +399,35 @@ function renderPage(slug, { forceRefresh = false } = {}) {
         [header, contentEl],
       );
 
+      const entry = {
+        widget,
+        contentEl,
+        refreshBtn,
+        hasData: false,
+        renderedDataJson: '',
+      };
+
       if (refreshBtn) {
         refreshBtn.addEventListener('click', () => {
-          hydrateWidget(widget, contentEl, refreshBtn, { forceRefresh: true });
+          hydrateSingleWidget(widget.id, { forceRefresh: true });
         });
       }
 
-      activeWidgets.set(widget.id, { widget, contentEl, refreshBtn });
+      activeWidgets.set(widget.id, entry);
       widgetNodes.push(section);
 
       if (widget.needs_fetch) {
-        contentEl.replaceChildren(createSkeleton(widget.type));
-        fetchTasks.push(() => hydrateWidget(widget, contentEl, refreshBtn, { forceRefresh }));
+        const cached = getCachedWidgetData(widget.id);
+        if (cached) {
+          renderWidgetPayload(entry, cached.data);
+        } else {
+          contentEl.replaceChildren(createSkeleton(widget.type));
+        }
       } else {
-        hydrateWidget(widget, contentEl, null);
+        const renderer = getWidgetRenderer(widget.type);
+        const cleanup = renderer(contentEl, widget, widget.config);
+        if (typeof cleanup === 'function') activeCleanups.push(cleanup);
+        entry.hasData = true;
       }
     }
 
@@ -306,7 +435,21 @@ function renderPage(slug, { forceRefresh = false } = {}) {
   }
 
   columnsEl.replaceChildren(...colNodes);
-  Promise.allSettled(fetchTasks.map((fn) => fn()));
+  if (hydrate) {
+    hydratePageWidgets({ forceRefresh });
+  }
+}
+
+function collectValidWidgetIds(pages) {
+  const ids = new Set();
+  for (const page of pages || []) {
+    for (const col of page.columns || []) {
+      for (const w of col.widgets || []) {
+        if (w.needs_fetch) ids.add(w.id);
+      }
+    }
+  }
+  return ids;
 }
 
 function applyReadClassesInDom() {
@@ -315,55 +458,109 @@ function applyReadClassesInDom() {
   }
 }
 
+function renderEmptyOfflineState() {
+  const settingsBtn = el('button', {
+    type: 'button',
+    class: 'btn btn-secondary',
+    text: 'Open Settings',
+    on: { click: () => openSettings('connection') },
+  });
+  const card = el('div', { class: 'widget-content empty-offline-card' }, [
+    el('p', {
+      class: 'color-subdue',
+      text: 'Unable to reach UnBoard API. Check that the server is running or update the API address in Settings.',
+    }),
+    el('div', { class: 'margin-top-15' }, [settingsBtn]),
+  ]);
+  columnsEl.replaceChildren(el('div', { class: 'page-column page-column-full' }, [card]));
+}
+
+async function syncDashboardQuietly() {
+  try {
+    const live = await fetchDashboard();
+    dashboardOffline = false;
+    hydrateReadItems(live.read_items);
+    const nextFingerprint = JSON.stringify(live.pages);
+    const layoutChanged = !dashboardState || lastPagesFingerprint !== nextFingerprint;
+    dashboardState = live;
+    lastPagesFingerprint = nextFingerprint;
+    applyTheme(live.theme);
+    footerVersionEl.textContent = `v${live.version || '0.2.0'}`;
+    checkVersionMismatch(live.version);
+    pruneWidgetDataCache(collectValidWidgetIds(live.pages));
+
+    if (layoutChanged) {
+      renderPage(getRequestedSlug(live.pages), { forceRefresh: false });
+    } else {
+      applyReadClassesInDom();
+    }
+  } catch {
+    dashboardOffline = true;
+  }
+}
+
 async function boot({ forceRefresh = false } = {}) {
   footerModeEl.hidden = true;
-  await loadLocalReadItems();
 
+  let renderedFromCache = false;
   if (!dashboardState) {
-    const cached = await getCachedDashboard();
+    const cached = await loadBootCache();
     if (cached && Array.isArray(cached.pages) && cached.pages.length > 0) {
       dashboardState = cached;
-      hydrateReadItems(cached.read_items);
+      lastPagesFingerprint = JSON.stringify(cached.pages);
+      hydrateReadItems(cached.read_items, { persist: false });
       applyTheme(cached.theme);
-      footerVersionEl.textContent = `v${cached.version || '0.1.0'}`;
-      renderPage(getRequestedSlug(cached.pages), { forceRefresh: false });
+      footerVersionEl.textContent = `v${cached.version || '0.2.0'}`;
+      // Render immediately with stored widget data and kick off batched widget refresh in parallel with /api/dashboard
+      renderPage(getRequestedSlug(cached.pages), { forceRefresh, hydrate: true });
+      renderedFromCache = true;
     }
   }
 
   try {
     const live = await fetchDashboard();
+    dashboardOffline = false;
     hydrateReadItems(live.read_items);
-    const layoutChanged =
-      !dashboardState || JSON.stringify(dashboardState.pages) !== JSON.stringify(live.pages);
+    const nextFingerprint = JSON.stringify(live.pages);
+    const layoutChanged = !dashboardState || lastPagesFingerprint !== nextFingerprint;
     dashboardState = live;
+    lastPagesFingerprint = nextFingerprint;
     applyTheme(live.theme);
-    footerVersionEl.textContent = `v${live.version || '0.1.0'}`;
+    footerVersionEl.textContent = `v${live.version || '0.2.0'}`;
     checkVersionMismatch(live.version);
+    pruneWidgetDataCache(collectValidWidgetIds(live.pages));
 
-    if (layoutChanged || forceRefresh) {
-      renderPage(getRequestedSlug(live.pages), { forceRefresh });
+    if (layoutChanged) {
+      renderPage(getRequestedSlug(live.pages), { forceRefresh, hydrate: true });
+    } else if (forceRefresh && !renderedFromCache) {
+      await hydratePageWidgets({ forceRefresh: true });
     } else {
       applyReadClassesInDom();
     }
   } catch (err) {
-    const apiBase = await getApiBaseUrl();
-    const target = apiBase || location.origin;
-    showBanner(`Cannot reach UnBoard API at ${target} (${err.message}).`);
+    dashboardOffline = true;
+    if (!dashboardState) {
+      renderEmptyOfflineState();
+      return;
+    }
+    // Keep cached dashboard & widget data visible cleanly; only mark reload buttons red
+    const message = err.message || 'API unreachable';
+    for (const entry of activeWidgets.values()) {
+      if (entry.widget.needs_fetch && !entry.refreshBtn?.classList.contains('is-spinning')) {
+        handleWidgetFailure(entry, message);
+      }
+    }
   }
 }
 
 async function refreshAllWidgets() {
-  await boot({ forceRefresh: true });
-  const tasks = [];
-  for (const { widget, contentEl, refreshBtn } of activeWidgets.values()) {
-    if (widget.needs_fetch) {
-      tasks.push(hydrateWidget(widget, contentEl, refreshBtn, { forceRefresh: true }));
-    }
-  }
-  await Promise.allSettled(tasks);
+  await syncDashboardQuietly();
+  await hydratePageWidgets({ forceRefresh: true });
 }
 
-btnSettings.addEventListener('click', () => settings.open('theme'));
+btnSettings.addEventListener('click', () => {
+  openSettings('theme');
+});
 
 // Keyboard shortcuts: 's' focuses search, 'Escape' blurs search
 document.addEventListener('keydown', (ev) => {
@@ -400,15 +597,23 @@ window.addEventListener('hashchange', () => {
   }
 });
 
-if (globalThis.UNBOARD_EXT_BRIDGE && typeof globalThis.UNBOARD_EXT_BRIDGE.onApiUrlChanged === 'function') {
+if (
+  globalThis.UNBOARD_EXT_BRIDGE &&
+  typeof globalThis.UNBOARD_EXT_BRIDGE.onApiUrlChanged === 'function'
+) {
   globalThis.UNBOARD_EXT_BRIDGE.onApiUrlChanged(async () => {
+    invalidateApiBaseUrlCache();
     dashboardState = null;
+    lastPagesFingerprint = '';
     setSettingsToken('');
     await boot({ forceRefresh: true });
   });
 }
 
-if (globalThis.UNBOARD_EXT_BRIDGE && typeof globalThis.UNBOARD_EXT_BRIDGE.onReadItemsChanged === 'function') {
+if (
+  globalThis.UNBOARD_EXT_BRIDGE &&
+  typeof globalThis.UNBOARD_EXT_BRIDGE.onReadItemsChanged === 'function'
+) {
   globalThis.UNBOARD_EXT_BRIDGE.onReadItemsChanged((items) => {
     hydrateReadItems(items, { persist: false });
     applyReadClassesInDom();

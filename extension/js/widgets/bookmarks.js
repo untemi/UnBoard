@@ -12,7 +12,6 @@ function createIcon(link) {
     alt: '',
     width: 20,
     height: 20,
-    loading: 'lazy',
     decoding: 'async',
     referrerpolicy: 'no-referrer',
   });

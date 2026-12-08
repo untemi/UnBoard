@@ -278,6 +278,10 @@
   }
 
   /* --- Widget Frames & Headers --- */
+  .widget {
+    contain: layout style;
+  }
+
   .widget + .widget {
     margin-top: var(--widget-gap);
   }
@@ -305,7 +309,7 @@
     color: var(--color-text-subdue);
     cursor: pointer;
     opacity: 0;
-    transition: opacity .2s, color .2s;
+    transition: opacity .2s, color .2s, background-color .2s;
   }
 
   .widget:hover .widget-refresh,
@@ -317,8 +321,28 @@
     color: var(--color-text-highlight);
   }
 
+  .widget-refresh.is-error {
+    opacity: 1;
+    color: var(--color-negative);
+  }
+
+  .widget-refresh.is-error:hover {
+    color: var(--color-negative);
+    background-color: color-mix(in srgb, var(--color-negative) 12%, transparent);
+  }
+
+  .widget-refresh.is-spinning {
+    opacity: 1;
+  }
+
   .widget-refresh.is-spinning svg {
     animation: loadingIconSpin 650ms linear infinite;
+  }
+
+  .empty-offline-card {
+    max-width: 48rem;
+    margin: 4rem auto;
+    text-align: center;
   }
 
   .widget-content {

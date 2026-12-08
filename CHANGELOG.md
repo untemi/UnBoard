@@ -6,6 +6,10 @@
 - The server stores read RSS item URLs in `read-items.json` and exposes `/api/read-items` so read state stays synced across the web app and the browser extension.
 - Clicking or middle-clicking an RSS entry dims it in both clients, including `magnet:` and proxy links, and caches read state in `chrome.storage.local` or `localStorage`.
 - `README.md` uses direct documentation without filler.
+- The server uses stale-while-revalidate widget caching with singleflight request deduplication, caches Open-Meteo geocoding lookups in memory, pre-warms server-backed widgets on startup, and exposes a batched `/api/widgets` endpoint.
+- The server persists `read-items.json` asynchronously, throttles config modification time checks to once per second, enables `TCP_NODELAY` and connection pooling on upstream HTTP requests, and serves bundled fonts and icons with 24-hour `Cache-Control` headers.
+- Both the web frontend and browser extension persist widget data locally and render stored widgets immediately on load without replacing cached content on offline or upstream errors. Failed widget refreshes keep existing data visible and highlight only the widget reload icon in red.
+- The frontend lazy-loads `settings.js` on demand, preloads JetBrains Mono, batches extension boot cache reads into one storage call, skips redundant DOM re-renders, applies CSS `contain: layout style` to widget cards, and aligns clock updates to minute boundaries while pausing in hidden tabs.
 
 ## v0.2.0
 

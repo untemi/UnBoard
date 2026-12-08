@@ -8,6 +8,7 @@
   const DEFAULT_API_URL = 'http://127.0.0.1:6868';
   const KEY_API_URL = 'apiUrl';
   const KEY_DASHBOARD_CACHE = 'dashboardCache';
+  const KEY_WIDGET_CACHE = 'widgetDataCache';
   const KEY_READ_ITEMS = 'readItems';
 
   function toOriginPattern(rawUrl) {
@@ -44,6 +45,26 @@
       return value;
     },
 
+    async getBootCache() {
+      try {
+        const result = await chrome.storage.local.get([
+          KEY_DASHBOARD_CACHE,
+          KEY_WIDGET_CACHE,
+          KEY_READ_ITEMS,
+        ]);
+        return {
+          dashboard: result[KEY_DASHBOARD_CACHE] || null,
+          widgets:
+            result[KEY_WIDGET_CACHE] && typeof result[KEY_WIDGET_CACHE] === 'object'
+              ? result[KEY_WIDGET_CACHE]
+              : {},
+          readItems: Array.isArray(result[KEY_READ_ITEMS]) ? result[KEY_READ_ITEMS] : [],
+        };
+      } catch {
+        return { dashboard: null, widgets: {}, readItems: [] };
+      }
+    },
+
     async getCachedDashboard() {
       try {
         const result = await chrome.storage.local.get(KEY_DASHBOARD_CACHE);
@@ -56,6 +77,25 @@
     async setCachedDashboard(payload) {
       try {
         await chrome.storage.local.set({ [KEY_DASHBOARD_CACHE]: payload });
+      } catch {
+        // Ignore quota errors
+      }
+    },
+
+    async getWidgetDataCache() {
+      try {
+        const result = await chrome.storage.local.get(KEY_WIDGET_CACHE);
+        return result[KEY_WIDGET_CACHE] && typeof result[KEY_WIDGET_CACHE] === 'object'
+          ? result[KEY_WIDGET_CACHE]
+          : {};
+      } catch {
+        return {};
+      }
+    },
+
+    async setWidgetDataCache(cacheMap) {
+      try {
+        await chrome.storage.local.set({ [KEY_WIDGET_CACHE]: cacheMap });
       } catch {
         // Ignore quota errors
       }

@@ -1,8 +1,8 @@
 import { el } from '../utils.js';
 
-function getTimezoneOffsetMinutes(date, timeZone) {
+function createOffsetFormatter(timeZone) {
   try {
-    const parts = new Intl.DateTimeFormat('en-US', {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone,
       year: 'numeric',
       month: '2-digit',
@@ -11,8 +11,30 @@ function getTimezoneOffsetMinutes(date, timeZone) {
       minute: '2-digit',
       second: '2-digit',
       hourCycle: 'h23',
-    }).formatToParts(date);
+    });
+  } catch {
+    return null;
+  }
+}
 
+function createTimeFormatter(hour12, timeZone) {
+  const opts = {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12,
+  };
+  if (timeZone) opts.timeZone = timeZone;
+  try {
+    return new Intl.DateTimeFormat(hour12 ? 'en-US' : 'en-GB', opts);
+  } catch {
+    return null;
+  }
+}
+
+function getTimezoneOffsetMinutes(date, offsetFormatter) {
+  if (!offsetFormatter) return -date.getTimezoneOffset();
+  try {
+    const parts = offsetFormatter.formatToParts(date);
     const map = {};
     for (const p of parts) {
       if (p.type !== 'literal') map[p.type] = Number(p.value);
@@ -24,9 +46,9 @@ function getTimezoneOffsetMinutes(date, timeZone) {
   }
 }
 
-function formatOffsetDiff(date, timeZone) {
+function formatOffsetDiff(date, offsetFormatter) {
   const localOffset = -date.getTimezoneOffset();
-  const targetOffset = getTimezoneOffsetMinutes(date, timeZone);
+  const targetOffset = getTimezoneOffsetMinutes(date, offsetFormatter);
   const diffMinutes = targetOffset - localOffset;
   if (diffMinutes === 0) return '+0h';
   const sign = diffMinutes > 0 ? '+' : '-';
@@ -36,24 +58,14 @@ function formatOffsetDiff(date, timeZone) {
   return mins === 0 ? `${sign}${hours}h` : `${sign}${hours}h${mins}m`;
 }
 
-function formatTime(date, hour12, timeZone) {
-  const opts = {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12,
-  };
-  if (timeZone) opts.timeZone = timeZone;
-  try {
-    return new Intl.DateTimeFormat(hour12 ? 'en-US' : 'en-GB', opts).format(date);
-  } catch {
-    return '--:--';
-  }
-}
-
 export function renderClock(container, widget) {
   const cfg = widget.config || {};
   const hour12 = cfg['hour-format'] === '12h';
   const timezones = Array.isArray(cfg.timezones) ? cfg.timezones : [];
+
+  const monthFmt = new Intl.DateTimeFormat('en-US', { month: 'long' });
+  const weekdayFmt = new Intl.DateTimeFormat('en-US', { weekday: 'long' });
+  const mainTimeFmt = createTimeFormatter(hour12, null);
 
   const dateMainEl = el('div', { class: 'color-highlight size-h1' });
   const yearEl = el('div');
@@ -83,31 +95,77 @@ export function renderClock(container, widget) {
         timeEl,
       ]);
       list.appendChild(row);
-      tzEntries.push({ timezone: tz.timezone, diffEl, timeEl });
+      tzEntries.push({
+        timezone: tz.timezone,
+        diffEl,
+        timeEl,
+        timeFmt: createTimeFormatter(hour12, tz.timezone),
+        offsetFmt: createOffsetFormatter(tz.timezone),
+      });
     }
     children.push(list);
   }
 
   container.replaceChildren(el('div', { class: 'clock' }, children));
 
+  let lastMinuteKey = -1;
+  let lastDayKey = -1;
+  let timeoutId = null;
+
   function update() {
     const now = new Date();
-    const day = now.getDate();
-    const month = new Intl.DateTimeFormat('en-US', { month: 'long' }).format(now);
-    const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now);
+    const minuteKey = Math.floor(now.getTime() / 60000);
+    if (minuteKey === lastMinuteKey) return;
+    lastMinuteKey = minuteKey;
 
-    dateMainEl.textContent = `${day} ${month}`;
-    yearEl.textContent = String(now.getFullYear());
-    timeMainEl.textContent = formatTime(now, hour12);
-    weekdayEl.textContent = weekday;
+    const dayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    if (dayKey !== lastDayKey) {
+      lastDayKey = dayKey;
+      dateMainEl.textContent = `${now.getDate()} ${monthFmt.format(now)}`;
+      yearEl.textContent = String(now.getFullYear());
+      weekdayEl.textContent = weekdayFmt.format(now);
+    }
+
+    timeMainEl.textContent = mainTimeFmt ? mainTimeFmt.format(now) : '--:--';
 
     for (const entry of tzEntries) {
-      entry.diffEl.textContent = formatOffsetDiff(now, entry.timezone);
-      entry.timeEl.textContent = formatTime(now, hour12, entry.timezone);
+      entry.diffEl.textContent = formatOffsetDiff(now, entry.offsetFmt);
+      entry.timeEl.textContent = entry.timeFmt ? entry.timeFmt.format(now) : '--:--';
+    }
+  }
+
+  function clearScheduled() {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+  }
+
+  function scheduleNextTick() {
+    clearScheduled();
+    if (document.hidden) return;
+    const msUntilNextMinute = 60_000 - (Date.now() % 60_000) + 50;
+    timeoutId = setTimeout(() => {
+      update();
+      scheduleNextTick();
+    }, msUntilNextMinute);
+  }
+
+  function onVisibilityChange() {
+    if (document.hidden) {
+      clearScheduled();
+    } else {
+      update();
+      scheduleNextTick();
     }
   }
 
   update();
-  const timer = setInterval(update, 10_000);
-  return () => clearInterval(timer);
+  scheduleNextTick();
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  return () => {
+    clearScheduled();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  };
 }

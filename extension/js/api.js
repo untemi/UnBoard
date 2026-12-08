@@ -2,11 +2,16 @@ import { normalizeApiUrl } from './utils.js';
 
 const STORAGE_KEY_API = 'unboard_api_url';
 const STORAGE_KEY_CACHE = 'unboard_dashboard_cache';
+const STORAGE_KEY_WIDGETS = 'unboard_widget_cache';
 const STORAGE_KEY_READ = 'unboard_read_items';
 const SESSION_KEY_TOKEN = 'unboard_settings_token';
 const MAX_LOCAL_READ_ITEMS = 2000;
 
 let memoryToken = '';
+let cachedApiBaseUrl = undefined;
+let widgetDataCache = Object.create(null);
+let widgetCacheLoaded = false;
+let batchEndpointSupported = true;
 const readItemsSet = new Set();
 
 function getBridge() {
@@ -14,7 +19,11 @@ function getBridge() {
 }
 
 export function isExtensionMode() {
-  return Boolean(getBridge()) || location.protocol === 'chrome-extension:' || location.protocol === 'moz-extension:';
+  return (
+    Boolean(getBridge()) ||
+    location.protocol === 'chrome-extension:' ||
+    location.protocol === 'moz-extension:'
+  );
 }
 
 export function getExtensionVersion() {
@@ -47,21 +56,34 @@ export function setSettingsToken(token) {
   }
 }
 
+export function invalidateApiBaseUrlCache() {
+  cachedApiBaseUrl = undefined;
+  batchEndpointSupported = true;
+}
+
 export async function getApiBaseUrl() {
+  if (cachedApiBaseUrl !== undefined) {
+    return cachedApiBaseUrl;
+  }
   const bridge = getBridge();
   if (bridge && typeof bridge.getApiUrl === 'function') {
     const val = await bridge.getApiUrl();
-    return normalizeApiUrl(val);
+    cachedApiBaseUrl = normalizeApiUrl(val);
+    return cachedApiBaseUrl;
   }
   try {
-    return normalizeApiUrl(localStorage.getItem(STORAGE_KEY_API) || '');
+    cachedApiBaseUrl = normalizeApiUrl(localStorage.getItem(STORAGE_KEY_API) || '');
+    return cachedApiBaseUrl;
   } catch {
+    cachedApiBaseUrl = '';
     return '';
   }
 }
 
 export async function setApiBaseUrl(rawUrl) {
   const normalized = normalizeApiUrl(rawUrl);
+  cachedApiBaseUrl = normalized;
+  batchEndpointSupported = true;
   const bridge = getBridge();
   if (bridge && typeof bridge.setApiUrl === 'function') {
     await bridge.setApiUrl(normalized);
@@ -77,6 +99,46 @@ export async function setApiBaseUrl(rawUrl) {
     // Ignore storage quota errors
   }
   return normalized;
+}
+
+export async function loadBootCache() {
+  const bridge = getBridge();
+  if (bridge && typeof bridge.getBootCache === 'function') {
+    const boot = await bridge.getBootCache();
+    widgetDataCache =
+      boot.widgets && typeof boot.widgets === 'object' ? { ...boot.widgets } : Object.create(null);
+    widgetCacheLoaded = true;
+    hydrateReadItems(boot.readItems, { persist: false });
+    return boot.dashboard || null;
+  }
+
+  let dashboard = null;
+  try {
+    const rawDash = localStorage.getItem(STORAGE_KEY_CACHE);
+    dashboard = rawDash ? JSON.parse(rawDash) : null;
+  } catch {
+    dashboard = null;
+  }
+
+  try {
+    const rawWidgets = localStorage.getItem(STORAGE_KEY_WIDGETS);
+    const parsed = rawWidgets ? JSON.parse(rawWidgets) : null;
+    widgetDataCache = parsed && typeof parsed === 'object' ? { ...parsed } : Object.create(null);
+  } catch {
+    widgetDataCache = Object.create(null);
+  }
+  widgetCacheLoaded = true;
+
+  try {
+    const rawRead = localStorage.getItem(STORAGE_KEY_READ);
+    if (rawRead) {
+      hydrateReadItems(JSON.parse(rawRead), { persist: false });
+    }
+  } catch {
+    // Ignore malformed local storage
+  }
+
+  return dashboard;
 }
 
 export async function getCachedDashboard() {
@@ -102,6 +164,57 @@ export async function setCachedDashboard(payload) {
     localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify(payload));
   } catch {
     // Ignore
+  }
+}
+
+export function getCachedWidgetData(widgetId) {
+  const entry = widgetDataCache[widgetId];
+  if (!entry || entry.data === undefined) return null;
+  return entry;
+}
+
+async function persistWidgetDataCache() {
+  const bridge = getBridge();
+  if (bridge && typeof bridge.setWidgetDataCache === 'function') {
+    await bridge.setWidgetDataCache(widgetDataCache);
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY_WIDGETS, JSON.stringify(widgetDataCache));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function setCachedWidgetData(widgetId, data, fetchedAt = null) {
+  if (!widgetId || data === undefined) return;
+  widgetDataCache[widgetId] = { data, fetched_at: fetchedAt };
+  await persistWidgetDataCache();
+}
+
+export async function setCachedWidgetDataBatch(entries) {
+  let changed = false;
+  for (const [id, entry] of entries) {
+    if (!id || !entry || entry.data === undefined) continue;
+    widgetDataCache[id] = { data: entry.data, fetched_at: entry.fetched_at ?? null };
+    changed = true;
+  }
+  if (changed) {
+    await persistWidgetDataCache();
+  }
+}
+
+export async function pruneWidgetDataCache(validIds) {
+  if (!widgetCacheLoaded || !validIds) return;
+  let removed = false;
+  for (const id of Object.keys(widgetDataCache)) {
+    if (!validIds.has(id)) {
+      delete widgetDataCache[id];
+      removed = true;
+    }
+  }
+  if (removed) {
+    await persistWidgetDataCache();
   }
 }
 
@@ -173,6 +286,51 @@ export async function fetchWidgetData(widgetId, { refresh = false } = {}) {
     throw new Error(payload.error || `HTTP ${resp.status}`);
   }
   return payload;
+}
+
+/**
+ * Fetches multiple server-backed widgets in a single HTTP round-trip via
+ * GET /api/widgets?ids=... with transparent fallback to individual requests
+ * when talking to older UnBoard servers that don't expose /api/widgets.
+ */
+export async function fetchWidgetsBatch(widgetIds, { refresh = false } = {}) {
+  if (!Array.isArray(widgetIds) || widgetIds.length === 0) {
+    return {};
+  }
+
+  const base = await getApiBaseUrl();
+  if (batchEndpointSupported) {
+    const params = new URLSearchParams();
+    params.set('ids', widgetIds.join(','));
+    if (refresh) params.set('refresh', 'true');
+
+    const resp = await fetch(buildUrl(base, `/api/widgets?${params.toString()}`), {
+      headers: { Accept: 'application/json' },
+    });
+
+    if (resp.status === 404) {
+      batchEndpointSupported = false;
+    } else {
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(payload.error || `HTTP ${resp.status}`);
+      }
+      return payload.widgets && typeof payload.widgets === 'object' ? payload.widgets : {};
+    }
+  }
+
+  // Fallback for older servers without /api/widgets batch endpoint
+  const entries = await Promise.all(
+    widgetIds.map(async (id) => {
+      try {
+        const res = await fetchWidgetData(id, { refresh });
+        return [id, res];
+      } catch (err) {
+        return [id, { id, stale: true, error: err.message }];
+      }
+    }),
+  );
+  return Object.fromEntries(entries);
 }
 
 async function persistLocalReadItems() {

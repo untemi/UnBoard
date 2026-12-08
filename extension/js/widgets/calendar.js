@@ -2,6 +2,7 @@ import { el, svgIcon } from '../utils.js';
 
 const WEEKDAYS_MON = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const WEEKDAYS_SUN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', { month: 'long' });
 
 export function renderCalendar(container, widget) {
   const cfg = widget.config || {};
@@ -80,9 +81,7 @@ export function renderCalendar(container, widget) {
 
   function draw() {
     const now = new Date();
-    const monthName = new Intl.DateTimeFormat('en-US', { month: 'long' }).format(
-      new Date(viewYear, viewMonth, 1),
-    );
+    const monthName = MONTH_FORMATTER.format(new Date(viewYear, viewMonth, 1));
     monthLabelEl.textContent = `${monthName} ${viewYear}`;
     monthNumBtn.textContent = String(viewMonth + 1);
     monthNumBtn.setAttribute('aria-label', `Month ${viewMonth + 1}, click to jump to today`);

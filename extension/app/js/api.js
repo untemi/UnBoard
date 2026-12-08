@@ -201,10 +201,10 @@ export async function fetchSettingsConfig() {
   return await requestJson('/api/settings/config');
 }
 
-export async function saveSettingsConfig(toml) {
+export async function saveSettingsConfig(config) {
   return await requestJson('/api/settings/config', {
     method: 'PUT',
-    body: { toml },
+    body: { config },
   });
 }
 

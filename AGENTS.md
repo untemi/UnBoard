@@ -25,7 +25,8 @@ The default visual design targets **1:1 parity with [Glance](https://github.com/
 │   ├── fonts/             # Bundled JetBrainsMono-Regular.woff2
 │   ├── styles/            # tokens.css (HSL theme & @layer order) + app.css (Glance 1:1 UI)
 │   └── js/
-│       ├── app.js         # Page routing, progressive widget hydration, settings dialog
+│       ├── app.js         # Page routing, progressive widget hydration
+│       ├── settings.js    # Noctalia-style sidebar Settings UI (Theme, Pages/Widgets, Connection, Security)
 │       ├── api.js         # Unified fetch client (same-origin OR extension bridge)
 │       ├── theme.js       # Applies TOML [theme] HSL tokens to :root
 │       ├── utils.js       # Safe DOM builder (no innerHTML), safeHref (http/https/magnet)

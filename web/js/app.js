@@ -1,23 +1,13 @@
 import {
   fetchDashboard,
-  fetchHealth,
-  fetchSettingsConfig,
-  fetchSettingsStatus,
   fetchWidgetData,
   getApiBaseUrl,
   getCachedDashboard,
   getExtensionVersion,
   isExtensionMode,
-  lockSettings,
-  removeSettingsPassword,
-  resetSettingsOverride,
-  saveSettingsConfig,
-  setApiBaseUrl,
-  setSettingsPassword,
   setSettingsToken,
-  triggerServerReload,
-  unlockSettings,
 } from './api.js';
+import { createSettingsController } from './settings.js';
 import { applyTheme } from './theme.js';
 import { el, svgIcon } from './utils.js';
 import { getWidgetRenderer, registerWidget } from './widgets/registry.js';
@@ -46,46 +36,8 @@ const bannerEl = document.getElementById('status-banner');
 const footerVersionEl = document.getElementById('footer-version');
 const footerModeEl = document.getElementById('footer-mode');
 
-// Settings modal elements
 const btnSettings = document.getElementById('btn-settings');
 const settingsDialog = document.getElementById('settings-dialog');
-const btnCloseSettings = document.getElementById('btn-close-settings');
-const badgeOverride = document.getElementById('badge-override');
-const badgeLocked = document.getElementById('badge-locked');
-const settingsTabs = Array.from(document.querySelectorAll('.settings-tab'));
-
-const unlockGate = document.getElementById('settings-unlock-gate');
-const unlockForm = document.getElementById('unlock-form');
-const unlockPasswordInput = document.getElementById('unlock-password');
-const unlockStatusEl = document.getElementById('unlock-status');
-
-const panelConfig = document.getElementById('panel-config');
-const configForm = document.getElementById('config-form');
-const configSourceHint = document.getElementById('config-source-hint');
-const configEditor = document.getElementById('config-editor');
-const configStatusEl = document.getElementById('config-status');
-const btnResetOverride = document.getElementById('btn-reset-override');
-const btnReloadConfig = document.getElementById('btn-reload-config');
-
-const panelSecurity = document.getElementById('panel-security');
-const passwordSetForm = document.getElementById('password-set-form');
-const currentPasswordGroup = document.getElementById('current-password-group');
-const currentPasswordInput = document.getElementById('current-password');
-const newPasswordInput = document.getElementById('new-password');
-const securityHint = document.getElementById('security-hint');
-const securityStatusEl = document.getElementById('security-status');
-const btnSetPassword = document.getElementById('btn-set-password');
-const btnLockNow = document.getElementById('btn-lock-now');
-const removeLockSep = document.getElementById('remove-lock-sep');
-const passwordRemoveForm = document.getElementById('password-remove-form');
-const removePasswordInput = document.getElementById('remove-password');
-
-const panelConnection = document.getElementById('panel-connection');
-const connectionForm = document.getElementById('connection-form');
-const apiUrlInput = document.getElementById('api-url-input');
-const connectionStatusEl = document.getElementById('connection-status');
-const btnTestApi = document.getElementById('btn-test-api');
-const btnRefreshAll = document.getElementById('btn-refresh-all');
 
 const FRAMELESS_WIDGETS = new Set(['search']);
 
@@ -95,8 +47,16 @@ let activeCleanups = [];
 let activeWidgets = new Map();
 let dismissedMismatchKey = null;
 
-let activeSettingsTab = 'config';
-let settingsState = { locked: false, authorized: true, has_override: false };
+const settings = createSettingsController({
+  dialog: settingsDialog,
+  onConfigSaved: () => boot({ forceRefresh: true }),
+  onApiChanged: () => {
+    dashboardState = null;
+    return boot({ forceRefresh: true });
+  },
+  onRefreshAll: () => refreshAllWidgets(),
+  getLiveTheme: () => dashboardState?.theme || null,
+});
 
 function runCleanups() {
   for (const fn of activeCleanups) {
@@ -129,7 +89,7 @@ function showBanner(
   {
     variant = 'error',
     actionLabel = 'Settings',
-    onAction = () => openSettingsDialog('connection'),
+    onAction = () => settings.open('connection'),
     dismissible = false,
     onDismiss = null,
   } = {},
@@ -345,12 +305,8 @@ function renderPage(slug, { forceRefresh = false } = {}) {
   Promise.allSettled(fetchTasks.map((fn) => fn()));
 }
 
-async function updateFooterMode() {
-  footerModeEl.hidden = true;
-}
-
 async function boot({ forceRefresh = false } = {}) {
-  await updateFooterMode();
+  footerModeEl.hidden = true;
 
   if (!dashboardState) {
     const cached = await getCachedDashboard();
@@ -392,339 +348,7 @@ async function refreshAllWidgets() {
   await Promise.allSettled(tasks);
 }
 
-// --- Settings Dialog (with mandatory light-dismiss fallback for browsers without closedby) ---
-
-function setStatus(node, text, kind = '') {
-  node.textContent = text;
-  node.className = kind ? `settings-status is-${kind}` : 'settings-status';
-}
-
-function updateSettingsBadgesAndSecurityUI() {
-  badgeOverride.hidden = !settingsState.has_override;
-  badgeLocked.hidden = !settingsState.locked;
-
-  btnResetOverride.disabled = !settingsState.has_override;
-  configSourceHint.textContent = settingsState.has_override
-    ? 'Override active (config.override.toml). Your original config file is untouched.'
-    : 'Using original config. Saving writes config.override.toml without editing the original.';
-
-  const isLocked = settingsState.locked;
-  currentPasswordGroup.hidden = !isLocked;
-  currentPasswordInput.required = isLocked;
-  btnSetPassword.textContent = isLocked ? 'Update Password' : 'Enable Lock';
-  btnLockNow.hidden = !isLocked;
-  removeLockSep.hidden = !isLocked;
-  passwordRemoveForm.hidden = !isLocked;
-  securityHint.textContent = isLocked
-    ? 'Settings lock is active (Argon2id). You can change or remove the password below.'
-    : 'Optionally protect settings with an Argon2id-hashed password. The dashboard itself remains readable.';
-}
-
-function applyVisibleSettingsTab() {
-  const needsUnlock = settingsState.locked && !settingsState.authorized;
-  const isProtectedTab = activeSettingsTab === 'config' || activeSettingsTab === 'security';
-
-  for (const tab of settingsTabs) {
-    const selected = tab.dataset.tab === activeSettingsTab;
-    tab.setAttribute('aria-selected', String(selected));
-  }
-
-  unlockGate.hidden = !(needsUnlock && isProtectedTab);
-  panelConfig.hidden = activeSettingsTab !== 'config' || needsUnlock;
-  panelSecurity.hidden = activeSettingsTab !== 'security' || needsUnlock;
-  panelConnection.hidden = activeSettingsTab !== 'connection';
-}
-
-async function loadConfigIntoEditor() {
-  setStatus(configStatusEl, 'Loading config...', '');
-  try {
-    const data = await fetchSettingsConfig();
-    configEditor.value = data.toml || '';
-    settingsState.has_override = Boolean(data.has_override);
-    updateSettingsBadgesAndSecurityUI();
-    setStatus(configStatusEl, '', '');
-  } catch (err) {
-    if (err.status === 401) {
-      setSettingsToken('');
-      settingsState.locked = true;
-      settingsState.authorized = false;
-      updateSettingsBadgesAndSecurityUI();
-      applyVisibleSettingsTab();
-      return;
-    }
-    setStatus(configStatusEl, `Failed to load config: ${err.message}`, 'err');
-  }
-}
-
-async function syncSettingsState() {
-  try {
-    const st = await fetchSettingsStatus();
-    settingsState = {
-      locked: Boolean(st.locked),
-      authorized: Boolean(st.authorized),
-      has_override: Boolean(st.has_override),
-    };
-    updateSettingsBadgesAndSecurityUI();
-    applyVisibleSettingsTab();
-
-    if (settingsState.authorized && activeSettingsTab === 'config') {
-      await loadConfigIntoEditor();
-    }
-  } catch (err) {
-    // If server is unreachable, still allow Connection tab to configure API URL
-    settingsState = { locked: false, authorized: true, has_override: false };
-    updateSettingsBadgesAndSecurityUI();
-    applyVisibleSettingsTab();
-    setStatus(configStatusEl, `Cannot reach server: ${err.message}`, 'err');
-  }
-}
-
-async function openSettingsDialog(initialTab = 'config') {
-  activeSettingsTab = initialTab;
-  apiUrlInput.value = await getApiBaseUrl();
-  setStatus(unlockStatusEl, '', '');
-  setStatus(configStatusEl, '', '');
-  setStatus(securityStatusEl, '', '');
-  setStatus(connectionStatusEl, '', '');
-  unlockPasswordInput.value = '';
-  currentPasswordInput.value = '';
-  newPasswordInput.value = '';
-  removePasswordInput.value = '';
-
-  applyVisibleSettingsTab();
-  settingsDialog.showModal();
-  await syncSettingsState();
-}
-
-if (!('closedBy' in HTMLDialogElement.prototype)) {
-  settingsDialog.addEventListener('click', (event) => {
-    if (event.target !== settingsDialog) return;
-    const rect = settingsDialog.getBoundingClientRect();
-    const inside =
-      rect.top <= event.clientY &&
-      event.clientY <= rect.top + rect.height &&
-      rect.left <= event.clientX &&
-      event.clientX <= rect.left + rect.width;
-    if (!inside) {
-      settingsDialog.close();
-    }
-  });
-}
-
-btnSettings.addEventListener('click', () => openSettingsDialog('config'));
-btnCloseSettings.addEventListener('click', () => settingsDialog.close());
-
-// Tab selection (click + Left/Right arrow keyboard navigation)
-for (const tab of settingsTabs) {
-  tab.addEventListener('click', async () => {
-    activeSettingsTab = tab.dataset.tab;
-    applyVisibleSettingsTab();
-    if (activeSettingsTab === 'config' && settingsState.authorized) {
-      await loadConfigIntoEditor();
-    }
-  });
-
-  tab.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
-    ev.preventDefault();
-    const idx = settingsTabs.indexOf(tab);
-    const nextIdx =
-      ev.key === 'ArrowRight'
-        ? (idx + 1) % settingsTabs.length
-        : (idx - 1 + settingsTabs.length) % settingsTabs.length;
-    settingsTabs[nextIdx].focus();
-    settingsTabs[nextIdx].click();
-  });
-}
-
-// Accessible Show/Hide password toggles
-for (const toggleBtn of document.querySelectorAll('[data-toggle-password]')) {
-  toggleBtn.addEventListener('click', () => {
-    const target = document.getElementById(toggleBtn.dataset.togglePassword);
-    if (!target) return;
-    const showing = target.type === 'text';
-    target.type = showing ? 'password' : 'text';
-    toggleBtn.setAttribute('aria-pressed', String(!showing));
-    toggleBtn.textContent = showing ? 'Show' : 'Hide';
-  });
-}
-
-// Unlock form
-unlockForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const pw = unlockPasswordInput.value;
-  if (!pw) return;
-  setStatus(unlockStatusEl, 'Unlocking...', '');
-  try {
-    await unlockSettings(pw);
-    unlockPasswordInput.value = '';
-    setStatus(unlockStatusEl, '', '');
-    settingsState.authorized = true;
-    updateSettingsBadgesAndSecurityUI();
-    applyVisibleSettingsTab();
-    if (activeSettingsTab === 'config') {
-      await loadConfigIntoEditor();
-    }
-  } catch (err) {
-    setStatus(unlockStatusEl, err.message, 'err');
-  }
-});
-
-// Save override config
-configForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  setStatus(configStatusEl, 'Validating & saving override...', '');
-  try {
-    const res = await saveSettingsConfig(configEditor.value);
-    settingsState.has_override = true;
-    updateSettingsBadgesAndSecurityUI();
-    setStatus(
-      configStatusEl,
-      `Override saved (${res.pages} pages, ${res.widgets} widgets). Original config untouched.`,
-      'ok',
-    );
-    await boot({ forceRefresh: true });
-  } catch (err) {
-    if (err.status === 401) {
-      await syncSettingsState();
-      return;
-    }
-    setStatus(configStatusEl, err.message, 'err');
-  }
-});
-
-// Reset override back to original config
-btnResetOverride.addEventListener('click', async () => {
-  setStatus(configStatusEl, 'Resetting to original config...', '');
-  try {
-    const res = await resetSettingsOverride();
-    settingsState.has_override = Boolean(res.has_override);
-    configEditor.value = res.toml || '';
-    updateSettingsBadgesAndSecurityUI();
-    setStatus(configStatusEl, 'Override removed. Restored original config.', 'ok');
-    await boot({ forceRefresh: true });
-  } catch (err) {
-    if (err.status === 401) {
-      await syncSettingsState();
-      return;
-    }
-    setStatus(configStatusEl, err.message, 'err');
-  }
-});
-
-// Reload config from disk
-btnReloadConfig.addEventListener('click', async () => {
-  setStatus(configStatusEl, 'Reloading...', '');
-  try {
-    const res = await triggerServerReload();
-    settingsState.has_override = Boolean(res.has_override);
-    await loadConfigIntoEditor();
-    setStatus(configStatusEl, `Reloaded (${res.pages} pages, ${res.widgets} widgets).`, 'ok');
-    await boot({ forceRefresh: true });
-  } catch (err) {
-    if (err.status === 401) {
-      await syncSettingsState();
-      return;
-    }
-    setStatus(configStatusEl, err.message, 'err');
-  }
-});
-
-// Enable or change password lock
-passwordSetForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  setStatus(securityStatusEl, 'Hashing password...', '');
-  try {
-    await setSettingsPassword({
-      currentPassword: currentPasswordInput.value,
-      newPassword: newPasswordInput.value,
-    });
-    currentPasswordInput.value = '';
-    newPasswordInput.value = '';
-    settingsState.locked = true;
-    settingsState.authorized = true;
-    updateSettingsBadgesAndSecurityUI();
-    setStatus(securityStatusEl, 'Settings lock saved (Argon2id).', 'ok');
-  } catch (err) {
-    setStatus(securityStatusEl, err.message, 'err');
-  }
-});
-
-// Lock current session immediately
-btnLockNow.addEventListener('click', async () => {
-  await lockSettings();
-  settingsState.authorized = false;
-  updateSettingsBadgesAndSecurityUI();
-  applyVisibleSettingsTab();
-});
-
-// Remove password lock
-passwordRemoveForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  setStatus(securityStatusEl, 'Removing lock...', '');
-  try {
-    await removeSettingsPassword(removePasswordInput.value);
-    removePasswordInput.value = '';
-    settingsState.locked = false;
-    settingsState.authorized = true;
-    updateSettingsBadgesAndSecurityUI();
-    setStatus(securityStatusEl, 'Settings lock disabled.', 'ok');
-  } catch (err) {
-    setStatus(securityStatusEl, err.message, 'err');
-  }
-});
-
-// Connection tab: Test, Refresh, Save
-btnTestApi.addEventListener('click', async () => {
-  const url = apiUrlInput.value.trim();
-  const bridge = globalThis.UNBOARD_EXT_BRIDGE;
-  if (bridge && typeof bridge.ensureHostPermission === 'function' && url) {
-    const granted = await bridge.ensureHostPermission(url);
-    if (!granted) {
-      setStatus(connectionStatusEl, 'Host permission was not granted for that address.', 'err');
-      return;
-    }
-  }
-  setStatus(connectionStatusEl, 'Testing connection...', '');
-  try {
-    const info = await fetchHealth(url);
-    const extVersion = getExtensionVersion();
-    if (isExtensionMode() && extVersion && info.version && extVersion !== info.version) {
-      setStatus(
-        connectionStatusEl,
-        `Connected (${info.latencyMs}ms) — Version mismatch: Extension v${extVersion} vs Server v${info.version}`,
-        'warn',
-      );
-    } else {
-      setStatus(connectionStatusEl, `Connected to ${info.name} v${info.version} (${info.latencyMs}ms)`, 'ok');
-    }
-  } catch (err) {
-    setStatus(connectionStatusEl, `Connection failed: ${err.message}`, 'err');
-  }
-});
-
-btnRefreshAll.addEventListener('click', async () => {
-  settingsDialog.close();
-  await refreshAllWidgets();
-});
-
-connectionForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const url = apiUrlInput.value.trim();
-  const bridge = globalThis.UNBOARD_EXT_BRIDGE;
-  if (bridge && typeof bridge.ensureHostPermission === 'function' && url) {
-    const granted = await bridge.ensureHostPermission(url);
-    if (!granted) {
-      setStatus(connectionStatusEl, 'Host permission is required for external API addresses.', 'err');
-      return;
-    }
-  }
-  await setApiBaseUrl(url);
-  setSettingsToken('');
-  settingsDialog.close();
-  dashboardState = null;
-  await boot({ forceRefresh: true });
-});
+btnSettings.addEventListener('click', () => settings.open('theme'));
 
 // Keyboard shortcuts: 's' focuses search, 'Escape' blurs search
 document.addEventListener('keydown', (ev) => {

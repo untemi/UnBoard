@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::auth::SettingsLock;
 use crate::cache::WidgetCache;
-use crate::config::LiveConfig;
+use crate::config::{LiveConfig, RawConfig};
 use crate::widgets::{fetch_widget_data, WidgetContext};
 
 pub struct AppState {
@@ -40,7 +40,10 @@ pub struct UnlockRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct SaveConfigRequest {
-    pub toml: String,
+    #[serde(default)]
+    pub config: Option<RawConfig>,
+    #[serde(default)]
+    pub toml: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,9 +230,9 @@ pub async fn settings_get_config(
         return resp;
     }
 
-    match state.config.read_active_toml() {
-        Ok((toml, has_override)) => Json(json!({
-            "toml": toml,
+    match state.config.read_active_raw() {
+        Ok((config, has_override)) => Json(json!({
+            "config": config,
             "has_override": has_override,
         }))
         .into_response(),
@@ -250,7 +253,15 @@ pub async fn settings_save_config(
         return resp;
     }
 
-    match state.config.save_override(&req.toml).await {
+    let result = if let Some(raw) = req.config {
+        state.config.save_override_raw(raw).await
+    } else if let Some(toml_text) = req.toml {
+        state.config.save_override(&toml_text).await
+    } else {
+        Err("Missing `config` or `toml` payload".to_string())
+    };
+
+    match result {
         Ok(cfg) => {
             state.cache.clear().await;
             Json(json!({
@@ -280,11 +291,11 @@ pub async fn settings_reset_override(
     match state.config.reset_override().await {
         Ok(cfg) => {
             state.cache.clear().await;
-            let (toml, has_override) = state.config.read_active_toml().unwrap_or_default();
+            let config_raw = state.config.read_active_raw().ok().map(|(c, _)| c);
             Json(json!({
                 "status": "reset",
-                "has_override": has_override,
-                "toml": toml,
+                "has_override": state.config.has_override(),
+                "config": config_raw,
                 "pages": cfg.pages.len(),
                 "widgets": cfg.widgets_by_id.len(),
             }))

@@ -671,6 +671,25 @@ impl LiveConfig {
         self.override_path.exists()
     }
 
+    pub fn read_active_raw(&self) -> Result<(RawConfig, bool), String> {
+        let (text, has_override) = self.read_active_toml()?;
+        let raw: RawConfig =
+            toml::from_str(&text).map_err(|e| format!("Failed to parse TOML: {e}"))?;
+        Ok((raw, has_override))
+    }
+
+    pub async fn save_override_raw(&self, mut raw: RawConfig) -> Result<Arc<DashboardConfig>, String> {
+        // Preserve base [server] host/port if not explicitly overridden by UI
+        if raw.server.host.trim().is_empty() || raw.server.port == 0 {
+            if let Ok((base_raw, _)) = self.read_active_raw() {
+                raw.server = base_raw.server;
+            }
+        }
+        let pretty = toml::to_string_pretty(&raw)
+            .map_err(|e| format!("Failed to serialize TOML: {e}"))?;
+        self.save_override(&pretty).await
+    }
+
     pub fn read_active_toml(&self) -> Result<(String, bool), String> {
         if self.override_path.exists() {
             let text = std::fs::read_to_string(&self.override_path)

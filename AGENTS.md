@@ -93,6 +93,6 @@ for f in extension/js/*.js extension/js/widgets/*.js extension/ext-bridge.js ext
   node --check "$f"
 done
 
-# Release build (embeds extension/ directly into the binary)
-cargo build --release --locked
+# Install locally (embeds extension/ directly into the binary; prefer this over `cargo build --release`)
+cargo install --path .
 ```

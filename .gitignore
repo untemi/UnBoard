@@ -2,3 +2,5 @@
 .DS_Store
 *.log
 unboard.toml
+*.override.toml
+settings.lock

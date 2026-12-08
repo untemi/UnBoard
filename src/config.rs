@@ -564,11 +564,9 @@ fn parse_widget(
     })
 }
 
-pub fn load_config_from_path(path: &Path) -> Result<DashboardConfig, String> {
-    let contents = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read config {}: {e}", path.display()))?;
-    let raw: RawConfig = toml::from_str(&contents)
-        .map_err(|e| format!("Failed to parse TOML {}: {e}", path.display()))?;
+pub fn parse_config_str(contents: &str) -> Result<DashboardConfig, String> {
+    let raw: RawConfig =
+        toml::from_str(contents).map_err(|e| format!("Failed to parse TOML: {e}"))?;
 
     let mut pages = Vec::with_capacity(raw.pages.len());
     let mut widgets_by_id = HashMap::new();
@@ -607,6 +605,25 @@ pub fn load_config_from_path(path: &Path) -> Result<DashboardConfig, String> {
     })
 }
 
+pub fn load_config_from_path(path: &Path) -> Result<DashboardConfig, String> {
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read config {}: {e}", path.display()))?;
+    parse_config_str(&contents)
+        .map_err(|e| format!("{} ({})", e, path.display()))
+}
+
+pub fn override_path_for(base: &Path) -> PathBuf {
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("config");
+    let ext = base
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("toml");
+    base.with_file_name(format!("{stem}.override.{ext}"))
+}
+
 pub fn resolve_default_config_path(explicit: Option<PathBuf>) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return Some(p);
@@ -624,61 +641,130 @@ pub fn resolve_default_config_path(explicit: Option<PathBuf>) -> Option<PathBuf>
 }
 
 pub struct LiveConfig {
-    path: PathBuf,
-    inner: RwLock<(Arc<DashboardConfig>, Option<SystemTime>)>,
+    base_path: PathBuf,
+    override_path: PathBuf,
+    inner: RwLock<(Arc<DashboardConfig>, (Option<SystemTime>, Option<SystemTime>))>,
 }
 
 impl LiveConfig {
-    pub fn load(path: PathBuf) -> Result<Self, String> {
-        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-        let cfg = load_config_from_path(&path)?;
+    pub fn load(base_path: PathBuf) -> Result<Self, String> {
+        let override_path = override_path_for(&base_path);
+        let active_path = if override_path.exists() {
+            &override_path
+        } else {
+            &base_path
+        };
+        let mtimes = Self::read_mtimes(&base_path, &override_path);
+        let cfg = load_config_from_path(active_path)?;
         Ok(Self {
-            path,
-            inner: RwLock::new((Arc::new(cfg), mtime)),
+            base_path,
+            override_path,
+            inner: RwLock::new((Arc::new(cfg), mtimes)),
         })
     }
 
-    /// Returns the latest config, automatically reloading if the file mtime changed.
+    pub fn base_path(&self) -> &Path {
+        &self.base_path
+    }
+
+    pub fn has_override(&self) -> bool {
+        self.override_path.exists()
+    }
+
+    pub fn read_active_toml(&self) -> Result<(String, bool), String> {
+        if self.override_path.exists() {
+            let text = std::fs::read_to_string(&self.override_path)
+                .map_err(|e| format!("Failed to read override config: {e}"))?;
+            Ok((text, true))
+        } else {
+            let text = std::fs::read_to_string(&self.base_path)
+                .map_err(|e| format!("Failed to read base config: {e}"))?;
+            Ok((text, false))
+        }
+    }
+
+    pub async fn save_override(&self, toml_text: &str) -> Result<Arc<DashboardConfig>, String> {
+        // Validate TOML and widget schema BEFORE writing to disk
+        let parsed = parse_config_str(toml_text)?;
+
+        if let Some(parent) = self.override_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create config directory: {e}"))?;
+            }
+        }
+        std::fs::write(&self.override_path, toml_text)
+            .map_err(|e| format!("Failed to write override config: {e}"))?;
+
+        let mtimes = Self::read_mtimes(&self.base_path, &self.override_path);
+        let arc = Arc::new(parsed);
+        let mut guard = self.inner.write().await;
+        *guard = (Arc::clone(&arc), mtimes);
+        tracing::info!("Saved override config to {}", self.override_path.display());
+        Ok(arc)
+    }
+
+    pub async fn reset_override(&self) -> Result<Arc<DashboardConfig>, String> {
+        if self.override_path.exists() {
+            std::fs::remove_file(&self.override_path)
+                .map_err(|e| format!("Failed to remove override config: {e}"))?;
+        }
+        self.force_reload().await
+    }
+
+    fn read_mtimes(base: &Path, over: &Path) -> (Option<SystemTime>, Option<SystemTime>) {
+        (
+            std::fs::metadata(base).and_then(|m| m.modified()).ok(),
+            std::fs::metadata(over).and_then(|m| m.modified()).ok(),
+        )
+    }
+
+    fn active_path(&self) -> &Path {
+        if self.override_path.exists() {
+            &self.override_path
+        } else {
+            &self.base_path
+        }
+    }
+
+    /// Returns the latest config, automatically reloading if base or override mtime changed.
     pub async fn get(&self) -> Arc<DashboardConfig> {
-        let disk_mtime = std::fs::metadata(&self.path)
-            .and_then(|m| m.modified())
-            .ok();
+        let disk_mtimes = Self::read_mtimes(&self.base_path, &self.override_path);
 
         {
             let guard = self.inner.read().await;
-            if guard.1 == disk_mtime {
+            if guard.1 == disk_mtimes {
                 return Arc::clone(&guard.0);
             }
         }
 
         let mut guard = self.inner.write().await;
-        if guard.1 == disk_mtime {
+        if guard.1 == disk_mtimes {
             return Arc::clone(&guard.0);
         }
 
-        match load_config_from_path(&self.path) {
+        let active = self.active_path();
+        match load_config_from_path(active) {
             Ok(new_cfg) => {
-                tracing::info!("Reloaded config from {}", self.path.display());
+                tracing::info!("Reloaded config from {}", active.display());
                 let arc = Arc::new(new_cfg);
-                *guard = (Arc::clone(&arc), disk_mtime);
+                *guard = (Arc::clone(&arc), disk_mtimes);
                 arc
             }
             Err(err) => {
                 tracing::warn!("Config reload failed, keeping previous config: {err}");
-                guard.1 = disk_mtime;
+                guard.1 = disk_mtimes;
                 Arc::clone(&guard.0)
             }
         }
     }
 
     pub async fn force_reload(&self) -> Result<Arc<DashboardConfig>, String> {
-        let disk_mtime = std::fs::metadata(&self.path)
-            .and_then(|m| m.modified())
-            .ok();
-        let new_cfg = load_config_from_path(&self.path)?;
+        let disk_mtimes = Self::read_mtimes(&self.base_path, &self.override_path);
+        let new_cfg = load_config_from_path(self.active_path())?;
         let arc = Arc::new(new_cfg);
         let mut guard = self.inner.write().await;
-        *guard = (Arc::clone(&arc), disk_mtime);
+        *guard = (Arc::clone(&arc), disk_mtimes);
         Ok(arc)
     }
 }
@@ -711,5 +797,37 @@ mod tests {
         assert_eq!(cfg.pages[0].slug, "home");
         assert_eq!(cfg.pages[0].columns.len(), 3);
         assert_eq!(cfg.widgets_by_id.len(), 8);
+    }
+
+    #[tokio::test]
+    async fn override_config_leaves_original_untouched() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("unboard-override-test-{unique}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let base = dir.join("config.toml");
+        let original_toml = std::fs::read_to_string("unboard.example.toml").unwrap();
+        std::fs::write(&base, &original_toml).unwrap();
+
+        let live = LiveConfig::load(base.clone()).unwrap();
+        assert!(!live.has_override());
+
+        let modified = original_toml.replace("name = \"Home\"", "name = \"Custom\"");
+        let updated = live.save_override(&modified).await.unwrap();
+        assert!(live.has_override());
+        assert_eq!(updated.pages[0].name, "Custom");
+
+        // Original config on disk MUST be completely untouched
+        assert_eq!(std::fs::read_to_string(&base).unwrap(), original_toml);
+
+        // Resetting override removes override file and restores original
+        let restored = live.reset_override().await.unwrap();
+        assert!(!live.has_override());
+        assert_eq!(restored.pages[0].name, "Home");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

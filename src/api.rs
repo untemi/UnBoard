@@ -2,12 +2,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::auth::SettingsLock;
 use crate::cache::WidgetCache;
 use crate::config::LiveConfig;
 use crate::widgets::{fetch_widget_data, WidgetContext};
@@ -16,6 +17,7 @@ pub struct AppState {
     pub config: LiveConfig,
     pub cache: WidgetCache,
     pub widget_ctx: WidgetContext,
+    pub lock: SettingsLock,
 }
 
 #[derive(Debug, Deserialize)]
@@ -29,6 +31,49 @@ pub struct HealthResponse {
     pub status: &'static str,
     pub name: &'static str,
     pub version: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UnlockRequest {
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveConfigRequest {
+    pub toml: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetPasswordRequest {
+    #[serde(default)]
+    pub current_password: Option<String>,
+    pub new_password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemovePasswordRequest {
+    pub password: String,
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+async fn require_settings_auth(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
+    if state.lock.is_authorized(bearer_token(headers)).await {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Settings are locked. Unlock with your password first." })),
+        )
+            .into_response())
+    }
 }
 
 pub async fn health() -> Json<HealthResponse> {
@@ -115,7 +160,11 @@ pub async fn widget_data(
     }
 }
 
-pub async fn reload(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+pub async fn reload(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    if let Err(resp) = require_settings_auth(&state, &headers).await {
+        return resp;
+    }
+
     match state.config.force_reload().await {
         Ok(cfg) => {
             state.cache.clear().await;
@@ -123,9 +172,190 @@ pub async fn reload(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                 "status": "reloaded",
                 "pages": cfg.pages.len(),
                 "widgets": cfg.widgets_by_id.len(),
+                "has_override": state.config.has_override(),
             }))
             .into_response()
         }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn settings_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let locked = state.lock.is_enabled();
+    let authorized = state.lock.is_authorized(bearer_token(&headers)).await;
+    Json(json!({
+        "locked": locked,
+        "authorized": authorized,
+        "has_override": state.config.has_override(),
+    }))
+}
+
+pub async fn settings_unlock(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UnlockRequest>,
+) -> impl IntoResponse {
+    match state.lock.unlock(&req.password).await {
+        Ok(token) => Json(json!({ "token": token })).into_response(),
+        Err(err) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn settings_lock(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    state.lock.revoke_session(bearer_token(&headers)).await;
+    Json(json!({ "status": "locked" }))
+}
+
+pub async fn settings_get_config(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(resp) = require_settings_auth(&state, &headers).await {
+        return resp;
+    }
+
+    match state.config.read_active_toml() {
+        Ok((toml, has_override)) => Json(json!({
+            "toml": toml,
+            "has_override": has_override,
+        }))
+        .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn settings_save_config(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SaveConfigRequest>,
+) -> impl IntoResponse {
+    if let Err(resp) = require_settings_auth(&state, &headers).await {
+        return resp;
+    }
+
+    match state.config.save_override(&req.toml).await {
+        Ok(cfg) => {
+            state.cache.clear().await;
+            Json(json!({
+                "status": "saved",
+                "has_override": true,
+                "pages": cfg.pages.len(),
+                "widgets": cfg.widgets_by_id.len(),
+            }))
+            .into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn settings_reset_override(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(resp) = require_settings_auth(&state, &headers).await {
+        return resp;
+    }
+
+    match state.config.reset_override().await {
+        Ok(cfg) => {
+            state.cache.clear().await;
+            let (toml, has_override) = state.config.read_active_toml().unwrap_or_default();
+            Json(json!({
+                "status": "reset",
+                "has_override": has_override,
+                "toml": toml,
+                "pages": cfg.pages.len(),
+                "widgets": cfg.widgets_by_id.len(),
+            }))
+            .into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn settings_set_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SetPasswordRequest>,
+) -> impl IntoResponse {
+    if let Err(resp) = require_settings_auth(&state, &headers).await {
+        return resp;
+    }
+
+    if state.lock.is_enabled() {
+        let current = req.current_password.as_deref().unwrap_or("");
+        if !state.lock.verify_password(current) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Current password is incorrect." })),
+            )
+                .into_response();
+        }
+    }
+
+    match state.lock.set_password(&req.new_password).await {
+        Ok(token) => Json(json!({
+            "status": "locked",
+            "locked": true,
+            "token": token,
+        }))
+        .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn settings_remove_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<RemovePasswordRequest>,
+) -> impl IntoResponse {
+    if let Err(resp) = require_settings_auth(&state, &headers).await {
+        return resp;
+    }
+
+    if !state.lock.verify_password(&req.password) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Password is incorrect." })),
+        )
+            .into_response();
+    }
+
+    match state.lock.remove_password().await {
+        Ok(()) => Json(json!({
+            "status": "unlocked",
+            "locked": false,
+        }))
+        .into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err })),

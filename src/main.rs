@@ -1,4 +1,5 @@
 mod api;
+mod auth;
 mod cache;
 mod config;
 mod widgets;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use clap::Parser;
 use rust_embed::Embed;
@@ -20,6 +21,7 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 use crate::api::AppState;
+use crate::auth::SettingsLock;
 use crate::cache::WidgetCache;
 use crate::config::{resolve_default_config_path, LiveConfig};
 use crate::widgets::WidgetContext;
@@ -140,11 +142,13 @@ async fn main() {
     let port = cli.port.unwrap_or(initial_cfg.server.port);
 
     let widget_ctx = WidgetContext::new().expect("failed to build HTTP client");
+    let lock = SettingsLock::new(live_config.base_path());
 
     let app_state = Arc::new(AppState {
         config: live_config,
         cache: WidgetCache::new(),
         widget_ctx,
+        lock,
     });
 
     let web_state = Arc::new(WebState {
@@ -153,14 +157,32 @@ async fn main() {
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-        .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
 
     let api_router = Router::new()
         .route("/health", get(api::health))
         .route("/dashboard", get(api::dashboard))
         .route("/widgets/{id}", get(api::widget_data))
         .route("/reload", post(api::reload))
+        .route("/settings/status", get(api::settings_status))
+        .route("/settings/unlock", post(api::settings_unlock))
+        .route("/settings/lock", post(api::settings_lock))
+        .route(
+            "/settings/config",
+            get(api::settings_get_config).put(api::settings_save_config),
+        )
+        .route("/settings/override", delete(api::settings_reset_override))
+        .route(
+            "/settings/password",
+            post(api::settings_set_password).delete(api::settings_remove_password),
+        )
         .with_state(app_state);
 
     let app = Router::new()

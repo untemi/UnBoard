@@ -137,7 +137,7 @@ form.addEventListener('submit', async (ev) => {
 });
 
 btnOpenTab.addEventListener('click', async () => {
-  await chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') });
+  await chrome.tabs.create({ url: chrome.runtime.getURL('index.html') });
   window.close();
 });
 

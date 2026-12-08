@@ -1,102 +1,110 @@
-const DEFAULT_API_URL = 'http://127.0.0.1:6868';
-const KEY_API_URL = 'apiUrl';
-const KEY_DASHBOARD_CACHE = 'dashboardCache';
-const KEY_READ_ITEMS = 'readItems';
-
-function toOriginPattern(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return `${parsed.origin}/*`;
-  } catch {
-    return null;
+(() => {
+  // Only initialize the extension bridge when running inside a browser extension context.
+  // When index.html is served directly by the Rust web server, this script is a safe no-op.
+  if (!globalThis.chrome?.storage?.sync || !globalThis.chrome?.runtime?.id) {
+    return;
   }
-}
 
-globalThis.UNBOARD_EXT_BRIDGE = {
-  getExtensionVersion() {
+  const DEFAULT_API_URL = 'http://127.0.0.1:6868';
+  const KEY_API_URL = 'apiUrl';
+  const KEY_DASHBOARD_CACHE = 'dashboardCache';
+  const KEY_READ_ITEMS = 'readItems';
+
+  function toOriginPattern(rawUrl) {
     try {
-      return chrome.runtime.getManifest().version || null;
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return `${parsed.origin}/*`;
     } catch {
       return null;
     }
-  },
+  }
 
-  async getApiUrl() {
-    try {
-      const result = await chrome.storage.sync.get({ [KEY_API_URL]: DEFAULT_API_URL });
-      return result[KEY_API_URL] || DEFAULT_API_URL;
-    } catch {
-      return DEFAULT_API_URL;
-    }
-  },
-
-  async setApiUrl(url) {
-    const value = (url || '').trim().replace(/\/+$/, '') || DEFAULT_API_URL;
-    await chrome.storage.sync.set({ [KEY_API_URL]: value });
-    return value;
-  },
-
-  async getCachedDashboard() {
-    try {
-      const result = await chrome.storage.local.get(KEY_DASHBOARD_CACHE);
-      return result[KEY_DASHBOARD_CACHE] || null;
-    } catch {
-      return null;
-    }
-  },
-
-  async setCachedDashboard(payload) {
-    try {
-      await chrome.storage.local.set({ [KEY_DASHBOARD_CACHE]: payload });
-    } catch {
-      // Ignore quota errors
-    }
-  },
-
-  async getLocalReadItems() {
-    try {
-      const result = await chrome.storage.local.get(KEY_READ_ITEMS);
-      return Array.isArray(result[KEY_READ_ITEMS]) ? result[KEY_READ_ITEMS] : [];
-    } catch {
-      return [];
-    }
-  },
-
-  async setLocalReadItems(items) {
-    try {
-      await chrome.storage.local.set({ [KEY_READ_ITEMS]: items });
-    } catch {
-      // Ignore quota errors
-    }
-  },
-
-  onReadItemsChanged(callback) {
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === 'local' && changes[KEY_READ_ITEMS]) {
-        const val = changes[KEY_READ_ITEMS].newValue;
-        if (Array.isArray(val)) callback(val);
+  globalThis.UNBOARD_EXT_BRIDGE = {
+    getExtensionVersion() {
+      try {
+        return chrome.runtime.getManifest().version || null;
+      } catch {
+        return null;
       }
-    });
-  },
+    },
 
-  async ensureHostPermission(rawUrl) {
-    const pattern = toOriginPattern(rawUrl);
-    if (!pattern) return false;
-    try {
-      const alreadyHas = await chrome.permissions.contains({ origins: [pattern] });
-      if (alreadyHas) return true;
-      return await chrome.permissions.request({ origins: [pattern] });
-    } catch {
-      return false;
-    }
-  },
-
-  onApiUrlChanged(callback) {
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === 'sync' && changes[KEY_API_URL]) {
-        callback(changes[KEY_API_URL].newValue);
+    async getApiUrl() {
+      try {
+        const result = await chrome.storage.sync.get({ [KEY_API_URL]: DEFAULT_API_URL });
+        return result[KEY_API_URL] || DEFAULT_API_URL;
+      } catch {
+        return DEFAULT_API_URL;
       }
-    });
-  },
-};
+    },
+
+    async setApiUrl(url) {
+      const value = (url || '').trim().replace(/\/+$/, '') || DEFAULT_API_URL;
+      await chrome.storage.sync.set({ [KEY_API_URL]: value });
+      return value;
+    },
+
+    async getCachedDashboard() {
+      try {
+        const result = await chrome.storage.local.get(KEY_DASHBOARD_CACHE);
+        return result[KEY_DASHBOARD_CACHE] || null;
+      } catch {
+        return null;
+      }
+    },
+
+    async setCachedDashboard(payload) {
+      try {
+        await chrome.storage.local.set({ [KEY_DASHBOARD_CACHE]: payload });
+      } catch {
+        // Ignore quota errors
+      }
+    },
+
+    async getLocalReadItems() {
+      try {
+        const result = await chrome.storage.local.get(KEY_READ_ITEMS);
+        return Array.isArray(result[KEY_READ_ITEMS]) ? result[KEY_READ_ITEMS] : [];
+      } catch {
+        return [];
+      }
+    },
+
+    async setLocalReadItems(items) {
+      try {
+        await chrome.storage.local.set({ [KEY_READ_ITEMS]: items });
+      } catch {
+        // Ignore quota errors
+      }
+    },
+
+    onReadItemsChanged(callback) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'local' && changes[KEY_READ_ITEMS]) {
+          const val = changes[KEY_READ_ITEMS].newValue;
+          if (Array.isArray(val)) callback(val);
+        }
+      });
+    },
+
+    async ensureHostPermission(rawUrl) {
+      const pattern = toOriginPattern(rawUrl);
+      if (!pattern) return false;
+      try {
+        const alreadyHas = await chrome.permissions.contains({ origins: [pattern] });
+        if (alreadyHas) return true;
+        return await chrome.permissions.request({ origins: [pattern] });
+      } catch {
+        return false;
+      }
+    },
+
+    onApiUrlChanged(callback) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'sync' && changes[KEY_API_URL]) {
+          callback(changes[KEY_API_URL].newValue);
+        }
+      });
+    },
+  };
+})();

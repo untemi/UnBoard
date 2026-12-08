@@ -47,10 +47,9 @@ The server listens on `http://127.0.0.1:6868` by default. You can override runti
 
 ### Load the browser extension
 
-1. Run `./scripts/sync-extension.sh` after changing any file in `web/`.
-2. Open `chrome://extensions` in a Chromium browser, enable Developer mode, and select Load unpacked.
-3. Choose the `extension/` directory.
-4. Open the UnBoard toolbar popup or the top-right settings menu to set the server API address. The default address is `http://127.0.0.1:6868`.
+1. Open `chrome://extensions` in a Chromium browser, enable Developer mode, and select Load unpacked.
+2. Choose the `extension/` directory.
+3. Open the UnBoard toolbar popup or the top-right settings menu to set the server API address. The default address is `http://127.0.0.1:6868`.
 
 The extension caches the dashboard layout in `chrome.storage.local` for immediate first paint. It also flags when the extension version differs from the server version.
 
@@ -71,4 +70,4 @@ The extension caches the dashboard layout in `chrome.storage.local` for immediat
 
 ## Releases
 
-Pushing a tag formatted as `vX.Y.Z` that matches `Cargo.toml` and `extension/manifest.json` runs `.github/workflows/release.yml`. The workflow runs the test suite and checks that `extension/app` matches `web/`. It then builds release binaries for Linux x86_64, Linux aarch64, macOS arm64, and Windows x86_64, packages `unboard-extension-vX.Y.Z.zip`, writes `SHA256SUMS.txt`, and publishes a GitHub Release.
+Pushing a tag formatted as `vX.Y.Z` that matches `Cargo.toml`, `extension/manifest.json`, and a section in `CHANGELOG.md` runs `.github/workflows/release.yml`. The workflow runs the test suite, builds release binaries for Linux x86_64, Linux aarch64, macOS arm64, and Windows x86_64, packages `unboard-extension-vX.Y.Z.zip`, writes `SHA256SUMS.txt`, and publishes a GitHub Release using the matching `CHANGELOG.md` section.

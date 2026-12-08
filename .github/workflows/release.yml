@@ -48,11 +48,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Verify extension assets are synced and JS is valid
+      - name: Check JS syntax
         run: |
-          ./scripts/sync-extension.sh
-          git diff --exit-code extension/app
-          for f in web/js/*.js web/js/widgets/*.js extension/ext-bridge.js extension/popup.js; do
+          for f in extension/js/*.js extension/js/widgets/*.js extension/ext-bridge.js extension/popup.js; do
             node --check "$f"
           done
 
@@ -147,10 +145,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Sync and package browser extension
+      - name: Package browser extension
         run: |
           VER="${{ needs.verify.outputs.version }}"
-          ./scripts/sync-extension.sh
           mkdir -p dist
           (cd extension && zip -r "../dist/unboard-extension-v${VER}.zip" . -x '*.DS_Store' '*.md')
 

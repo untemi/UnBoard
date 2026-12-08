@@ -26,14 +26,9 @@ jobs:
           echo "Cargo version: $CARGO_VER | Extension version: $EXT_VER"
           test "$CARGO_VER" = "$EXT_VER"
 
-      - name: Verify extension assets are synced with web/
-        run: |
-          ./scripts/sync-extension.sh
-          git diff --exit-code extension/app
-
       - name: Check JS syntax
         run: |
-          for f in web/js/*.js web/js/widgets/*.js extension/ext-bridge.js extension/popup.js; do
+          for f in extension/js/*.js extension/js/widgets/*.js extension/ext-bridge.js extension/popup.js; do
             node --check "$f"
           done
 

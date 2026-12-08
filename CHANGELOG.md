@@ -2,8 +2,9 @@
 
 ## Unreleased
 
+- Unified the web frontend and browser extension into a single `extension/` directory embedded by the Rust server, removing `web/`, `extension/app/`, `extension/newtab.html`, and `scripts/sync-extension.sh`.
 - The server stores read RSS item URLs in `read-items.json` and exposes `/api/read-items` so read state stays synced across the web app and the browser extension.
-- Clicking or middle-clicking an RSS entry dims it in both clients, including `magnet:` and proxy links.
+- Clicking or middle-clicking an RSS entry dims it in both clients, including `magnet:` and proxy links, and caches read state in `chrome.storage.local` or `localStorage`.
 - `README.md` uses direct documentation without filler.
 
 ## v0.2.0

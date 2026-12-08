@@ -29,7 +29,9 @@ use crate::read_items::ReadItemsStore;
 use crate::widgets::WidgetContext;
 
 #[derive(Embed)]
-#[folder = "web/"]
+#[folder = "extension/"]
+#[exclude = "manifest.json"]
+#[exclude = "popup.*"]
 struct EmbeddedWebAssets;
 
 #[derive(Debug, Parser)]
@@ -47,7 +49,7 @@ struct Cli {
     #[arg(short, long, env = "UNBOARD_PORT")]
     port: Option<u16>,
 
-    /// Serve frontend assets from a local directory instead of embedded assets
+    /// Serve frontend assets from a local directory instead of embedded assets (e.g. ./extension)
     #[arg(long, env = "UNBOARD_WEB_DIR")]
     web_dir: Option<PathBuf>,
 }

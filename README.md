@@ -1,63 +1,74 @@
 # UnBoard
 
-Fast, lightweight, modular widget-based dashboard written in Rust with a zero-dependency modern ESM frontend (1:1 Glance look & feel) and a Manifest V3 browser extension.
+UnBoard is a widget dashboard with a Rust server, a vanilla JavaScript frontend styled after Glance, and a Manifest V3 browser extension. You can open the dashboard from the server or replace the browser new tab page with the extension.
 
-## Features
+## Widgets
 
-- **TOML configuration** (`~/.config/unboard/config.toml` by default, or `./unboard.toml`) with live auto-reload on file edits.
-- **Modular widgets**:
-  - `clock` — local date/time + multiple IANA timezones with live relative offsets
-  - `calendar` — interactive monthly calendar with Monday/Sunday start and jump-to-today
-  - `weather` — Open-Meteo geocoding + 24-hour bar chart with sunrise/sunset daylight gradient and rain indicators
-  - `search` — custom search engine (`{QUERY}`), `!bang` support, and `S` keyboard shortcut
-  - `bookmarks` — container-aware multi-column bookmark groups with favicons and fallback monograms
-  - `rss` — parallel RSS/Atom aggregation with per-widget TTL cache, collapsible lists, and native `magnet:` link support
-  - `releases` — GitHub releases via REST API with automatic Atom feed fallback
-  - `videos` — YouTube channel Atom feeds (no API key required)
-- **Two usage modes**:
-  1. **Direct Web Server**: single Rust binary with embedded static assets (`http://127.0.0.1:6868`).
-  2. **Browser Extension (MV3)**: overrides New Tab, caches layout locally for instant load, connects to any UnBoard API server address, and flags version mismatches between extension and server.
+- `clock` displays the local date and time along with configured IANA timezones and hour offsets.
+- `calendar` renders a monthly grid with a Monday or Sunday week start and a button to jump back to the current month.
+- `weather` fetches geocoding and 24-hour forecast data from Open-Meteo and renders a 12-column bar chart with daylight and rain indicators.
+- `search` submits queries to a configured URL template, supports bang shortcuts, and focuses when you press `S`.
+- `bookmarks` renders grouped links with favicons and letter fallbacks in responsive columns.
+- `rss` fetches RSS and Atom feeds in parallel, caches responses per widget, collapses long lists, and preserves `magnet:` links.
+- `releases` fetches the latest GitHub releases from the REST API and falls back to each repository's Atom feed when rate-limited.
+- `videos` fetches recent uploads from YouTube channel Atom feeds without an API key.
 
-## Quick Start
+## Configuration and settings
 
-### 1. Run the Rust Server
+UnBoard reads TOML configuration files. On startup, the server checks these locations in order:
+
+1. The path passed to `--config` or `UNBOARD_CONFIG`
+2. `$XDG_CONFIG_HOME/unboard/config.toml`
+3. `$HOME/.config/unboard/config.toml`
+4. `./unboard.toml`
+
+The server reloads the active file when its modification time changes.
+
+Click the gear button in the top right of the dashboard to open the settings menu. The menu edits theme color profiles, custom palettes, pages, columns, widgets, and the API address. Saving writes a sibling `*.override.toml` file and leaves the original configuration file untouched. You can set an optional Argon2id password lock in the security section. The server writes the hash to `settings.lock` with `0600` permissions, and the dashboard stays readable without a password.
+
+## Quick start
+
+### Run the server
+
+Copy the sample configuration and start the server:
 
 ```sh
-# Copy the example config to the default XDG location:
 mkdir -p ~/.config/unboard
 cp unboard.example.toml ~/.config/unboard/config.toml
-
-# Run UnBoard (auto-loads ~/.config/unboard/config.toml or ./unboard.toml)
 cargo run --release
-
-# Or specify an explicit config / port:
-cargo run --release -- --config ~/.config/unboard/config.toml --port 6868
 ```
 
-CLI / Environment options:
-- `--config` / `UNBOARD_CONFIG`: path to TOML config (default lookup: `$XDG_CONFIG_HOME/unboard/config.toml`, `~/.config/unboard/config.toml`, `./unboard.toml`)
-- `--host` / `UNBOARD_HOST`: bind host override
-- `--port` / `UNBOARD_PORT`: bind port override
-- `--web-dir` / `UNBOARD_WEB_DIR`: serve frontend files live from disk (e.g. `--web-dir ./web`) instead of embedded assets
+The server listens on `http://127.0.0.1:6868` by default. You can override runtime options with flags or environment variables:
 
-### 2. Load the Browser Extension
+- `--config` or `UNBOARD_CONFIG` sets the TOML configuration file path.
+- `--host` or `UNBOARD_HOST` sets the bind address.
+- `--port` or `UNBOARD_PORT` sets the bind port.
+- `--web-dir` or `UNBOARD_WEB_DIR` serves frontend files from disk instead of embedded assets.
 
-1. Run `./scripts/sync-extension.sh` whenever you modify files in `web/`.
-2. Open `chrome://extensions` (Chromium / Brave / Edge / Helium), enable **Developer mode**, and click **Load unpacked**.
-3. Select the `extension/` folder.
-4. Click the UnBoard toolbar icon (or the 3 dots in the top-right of the New Tab page) to set your UnBoard API address (default `http://127.0.0.1:6868`).
+### Load the browser extension
 
-## REST API
+1. Run `./scripts/sync-extension.sh` after changing any file in `web/`.
+2. Open `chrome://extensions` in a Chromium browser, enable Developer mode, and select Load unpacked.
+3. Choose the `extension/` directory.
+4. Open the UnBoard toolbar popup or the top-right settings menu to set the server API address. The default address is `http://127.0.0.1:6868`.
 
-- `GET /api/health` — server health and version
-- `GET /api/dashboard` — resolved theme, pages, columns, and widget metadata
-- `GET /api/widgets/{id}` — live/cached widget payload (`?refresh=true` bypasses cache)
-- `POST /api/reload` — force config reload and clear widget cache
-- `GET /api/settings/status` — lock, auth, and override status
-- `GET / PUT /api/settings/config` — read active TOML or save to `<name>.override.toml` (never modifies original config)
-- `DELETE /api/settings/override` — remove override and revert to original config
-- `POST /api/settings/unlock`, `POST /api/settings/lock`, `POST / DELETE /api/settings/password` — optional Argon2id password lock (`settings.lock`)
+The extension caches the dashboard layout in `chrome.storage.local` for immediate first paint. It also flags when the extension version differs from the server version.
+
+## HTTP API
+
+- `GET /api/health` returns the server status and version.
+- `GET /api/dashboard` returns the resolved theme, pages, columns, and widget metadata.
+- `GET /api/widgets/{id}` returns live or cached widget data. Append `?refresh=true` to bypass the cache.
+- `POST /api/reload` reloads configuration from disk and clears the widget cache.
+- `GET /api/settings/status` returns the lock, authorization, and override state.
+- `GET /api/settings/config` returns the active structured configuration.
+- `PUT /api/settings/config` validates and writes the override configuration file.
+- `DELETE /api/settings/override` deletes the override file and restores the original configuration.
+- `POST /api/settings/unlock` exchanges the settings password for a bearer session token.
+- `POST /api/settings/lock` revokes the current session token.
+- `POST /api/settings/password` enables or updates the Argon2id password lock.
+- `DELETE /api/settings/password` verifies the current password and disables the lock.
 
 ## Releases
 
-Tagging a commit with `vX.Y.Z` (matching `Cargo.toml` and `extension/manifest.json`) triggers `.github/workflows/release.yml`, which verifies tests/sync, builds release binaries for Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`), packages `unboard-extension-vX.Y.Z.zip`, and publishes a GitHub Release with `SHA256SUMS.txt`.
+Pushing a tag formatted as `vX.Y.Z` that matches `Cargo.toml` and `extension/manifest.json` runs `.github/workflows/release.yml`. The workflow runs the test suite and checks that `extension/app` matches `web/`. It then builds release binaries for Linux x86_64, Linux aarch64, macOS arm64, and Windows x86_64, packages `unboard-extension-vX.Y.Z.zip`, writes `SHA256SUMS.txt`, and publishes a GitHub Release.

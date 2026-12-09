@@ -10,6 +10,7 @@
   const KEY_DASHBOARD_CACHE = 'dashboardCache';
   const KEY_WIDGET_CACHE = 'widgetDataCache';
   const KEY_READ_ITEMS = 'readItems';
+  const KEY_HIDE_READ_WIDGETS = 'hideReadWidgets';
 
   function toOriginPattern(rawUrl) {
     try {
@@ -51,6 +52,7 @@
           KEY_DASHBOARD_CACHE,
           KEY_WIDGET_CACHE,
           KEY_READ_ITEMS,
+          KEY_HIDE_READ_WIDGETS,
         ]);
         return {
           dashboard: result[KEY_DASHBOARD_CACHE] || null,
@@ -59,9 +61,13 @@
               ? result[KEY_WIDGET_CACHE]
               : {},
           readItems: Array.isArray(result[KEY_READ_ITEMS]) ? result[KEY_READ_ITEMS] : [],
+          hideReadWidgets:
+            result[KEY_HIDE_READ_WIDGETS] && typeof result[KEY_HIDE_READ_WIDGETS] === 'object'
+              ? result[KEY_HIDE_READ_WIDGETS]
+              : {},
         };
       } catch {
-        return { dashboard: null, widgets: {}, readItems: [] };
+        return { dashboard: null, widgets: {}, readItems: [], hideReadWidgets: {} };
       }
     },
 
@@ -123,6 +129,23 @@
         if (areaName === 'local' && changes[KEY_READ_ITEMS]) {
           const val = changes[KEY_READ_ITEMS].newValue;
           if (Array.isArray(val)) callback(val);
+        }
+      });
+    },
+
+    async setHideReadWidgets(map) {
+      try {
+        await chrome.storage.local.set({ [KEY_HIDE_READ_WIDGETS]: map });
+      } catch {
+        // Ignore quota errors
+      }
+    },
+
+    onHideReadWidgetsChanged(callback) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'local' && changes[KEY_HIDE_READ_WIDGETS]) {
+          const val = changes[KEY_HIDE_READ_WIDGETS].newValue;
+          if (val && typeof val === 'object') callback(val);
         }
       });
     },

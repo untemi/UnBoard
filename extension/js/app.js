@@ -5,15 +5,19 @@ import {
   fetchWidgetsBatch,
   getCachedWidgetData,
   getExtensionVersion,
+  getHideReadStorageKey,
+  hydrateHideReadWidgets,
   hydrateReadItems,
   invalidateApiBaseUrlCache,
   isExtensionMode,
   isItemRead,
+  isWidgetHideRead,
   loadBootCache,
   pruneWidgetDataCache,
   setCachedWidgetData,
   setCachedWidgetDataBatch,
   setSettingsToken,
+  setWidgetHideRead,
 } from './api.js';
 import { applyTheme } from './theme.js';
 import { el, svgIcon } from './utils.js';
@@ -22,7 +26,7 @@ import { renderBookmarks } from './widgets/bookmarks.js';
 import { renderCalendar } from './widgets/calendar.js';
 import { renderClock } from './widgets/clock.js';
 import { renderReleases } from './widgets/releases.js';
-import { renderRss } from './widgets/rss.js';
+import { refreshRssVisibility, renderRss } from './widgets/rss.js';
 import { renderSearch } from './widgets/search.js';
 import { renderVideos } from './widgets/videos.js';
 import { renderWeather } from './widgets/weather.js';
@@ -190,6 +194,30 @@ function createSkeleton(widgetType) {
     { class: 'widget-skeleton', 'aria-busy': 'true', 'aria-label': 'Loading widget' },
     lines,
   );
+}
+
+const ICON_EYE_PATHS = [
+  'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0',
+  'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+];
+
+const ICON_EYE_OFF_PATHS = [
+  'M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49',
+  'M14.084 14.158a3 3 0 0 1-4.242-4.242',
+  'M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143',
+  'M2 2l20 20',
+];
+
+function updateHideReadButton(btn, widgetTitle, hideRead) {
+  if (!btn) return;
+  btn.classList.toggle('is-active', hideRead);
+  btn.setAttribute('aria-pressed', String(hideRead));
+  const label = hideRead
+    ? `Show read items in ${widgetTitle}`
+    : `Hide read items in ${widgetTitle}`;
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
+  btn.replaceChildren(svgIcon('0 0 24 24', hideRead ? ICON_EYE_OFF_PATHS : ICON_EYE_PATHS, 13));
 }
 
 function setRefreshButtonState(refreshBtn, widgetTitle, { spinning = false, error = null } = {}) {
@@ -370,17 +398,30 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
 
     for (const widget of col.widgets || []) {
       let refreshBtn = null;
+      let hideReadBtn = null;
+      const headerActions = [];
+
+      if (widget.type === 'rss') {
+        hideReadBtn = el('button', {
+          type: 'button',
+          class: 'widget-action-btn widget-hide-read',
+        });
+        updateHideReadButton(hideReadBtn, widget.title, isWidgetHideRead(widget.id));
+        headerActions.push(hideReadBtn);
+      }
+
       if (widget.needs_fetch) {
         refreshBtn = el(
           'button',
           {
             type: 'button',
-            class: 'widget-refresh',
+            class: 'widget-action-btn widget-refresh',
             'aria-label': `Refresh ${widget.title}`,
             title: `Refresh ${widget.title}`,
           },
           [svgIcon('0 0 24 24', ['M21 12a9 9 0 1 1-2.64-6.36L21 8', 'M21 3v5h-5'], 13)],
         );
+        headerActions.push(refreshBtn);
       }
 
       const isFrameless = FRAMELESS_WIDGETS.has(widget.type);
@@ -390,7 +431,7 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
 
       const header = el('div', { class: 'widget-header' }, [
         el('h2', { class: 'uppercase', text: widget.title }),
-        refreshBtn,
+        headerActions.length > 0 ? el('div', { class: 'widget-header-actions' }, headerActions) : null,
       ]);
 
       const section = el(
@@ -403,9 +444,19 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
         widget,
         contentEl,
         refreshBtn,
+        hideReadBtn,
         hasData: false,
         renderedDataJson: '',
       };
+
+      if (hideReadBtn) {
+        hideReadBtn.addEventListener('click', async () => {
+          const next = !isWidgetHideRead(widget.id);
+          await setWidgetHideRead(widget.id, next);
+          updateHideReadButton(hideReadBtn, widget.title, next);
+          refreshRssVisibility(contentEl);
+        });
+      }
 
       if (refreshBtn) {
         refreshBtn.addEventListener('click', () => {
@@ -455,6 +506,16 @@ function collectValidWidgetIds(pages) {
 function applyReadClassesInDom() {
   for (const li of document.querySelectorAll('[data-rss-url]')) {
     li.classList.toggle('rss-item-read', isItemRead(li.dataset.rssUrl));
+  }
+  syncAllRssVisibility();
+}
+
+function syncAllRssVisibility() {
+  for (const entry of activeWidgets.values()) {
+    if (entry.widget.type === 'rss') {
+      updateHideReadButton(entry.hideReadBtn, entry.widget.title, isWidgetHideRead(entry.widget.id));
+      refreshRssVisibility(entry.contentEl);
+    }
   }
 }
 
@@ -619,6 +680,27 @@ if (
     applyReadClassesInDom();
   });
 }
+
+if (
+  globalThis.UNBOARD_EXT_BRIDGE &&
+  typeof globalThis.UNBOARD_EXT_BRIDGE.onHideReadWidgetsChanged === 'function'
+) {
+  globalThis.UNBOARD_EXT_BRIDGE.onHideReadWidgetsChanged((map) => {
+    hydrateHideReadWidgets(map);
+    syncAllRssVisibility();
+  });
+}
+
+window.addEventListener('storage', (ev) => {
+  if (ev.key === getHideReadStorageKey()) {
+    try {
+      hydrateHideReadWidgets(ev.newValue ? JSON.parse(ev.newValue) : {});
+      syncAllRssVisibility();
+    } catch {
+      // Ignore malformed storage payload
+    }
+  }
+});
 
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;

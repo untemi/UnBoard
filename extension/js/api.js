@@ -4,6 +4,7 @@ const STORAGE_KEY_API = 'unboard_api_url';
 const STORAGE_KEY_CACHE = 'unboard_dashboard_cache';
 const STORAGE_KEY_WIDGETS = 'unboard_widget_cache';
 const STORAGE_KEY_READ = 'unboard_read_items';
+const STORAGE_KEY_HIDE_READ = 'unboard_hide_read_widgets';
 const SESSION_KEY_TOKEN = 'unboard_settings_token';
 const MAX_LOCAL_READ_ITEMS = 2000;
 
@@ -12,6 +13,7 @@ let cachedApiBaseUrl = undefined;
 let widgetDataCache = Object.create(null);
 let widgetCacheLoaded = false;
 let batchEndpointSupported = true;
+let hideReadWidgetsMap = Object.create(null);
 const readItemsSet = new Set();
 
 function getBridge() {
@@ -109,6 +111,7 @@ export async function loadBootCache() {
       boot.widgets && typeof boot.widgets === 'object' ? { ...boot.widgets } : Object.create(null);
     widgetCacheLoaded = true;
     hydrateReadItems(boot.readItems, { persist: false });
+    hydrateHideReadWidgets(boot.hideReadWidgets);
     return boot.dashboard || null;
   }
 
@@ -133,6 +136,15 @@ export async function loadBootCache() {
     const rawRead = localStorage.getItem(STORAGE_KEY_READ);
     if (rawRead) {
       hydrateReadItems(JSON.parse(rawRead), { persist: false });
+    }
+  } catch {
+    // Ignore malformed local storage
+  }
+
+  try {
+    const rawHideRead = localStorage.getItem(STORAGE_KEY_HIDE_READ);
+    if (rawHideRead) {
+      hydrateHideReadWidgets(JSON.parse(rawHideRead));
     }
   } catch {
     // Ignore malformed local storage
@@ -384,6 +396,49 @@ export function hydrateReadItems(urls, { persist = true } = {}) {
 export function isItemRead(url) {
   if (!url || typeof url !== 'string') return false;
   return readItemsSet.has(url.trim());
+}
+
+export function hydrateHideReadWidgets(map) {
+  const next = Object.create(null);
+  if (map && typeof map === 'object') {
+    for (const [id, enabled] of Object.entries(map)) {
+      if (enabled) next[id] = true;
+    }
+  }
+  hideReadWidgetsMap = next;
+}
+
+export function isWidgetHideRead(widgetId) {
+  return Boolean(widgetId && hideReadWidgetsMap[widgetId]);
+}
+
+async function persistHideReadWidgets() {
+  const plain = { ...hideReadWidgetsMap };
+  const bridge = getBridge();
+  if (bridge && typeof bridge.setHideReadWidgets === 'function') {
+    await bridge.setHideReadWidgets(plain);
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY_HIDE_READ, JSON.stringify(plain));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function setWidgetHideRead(widgetId, hidden) {
+  if (!widgetId) return false;
+  if (hidden) {
+    hideReadWidgetsMap[widgetId] = true;
+  } else {
+    delete hideReadWidgetsMap[widgetId];
+  }
+  await persistHideReadWidgets();
+  return Boolean(hidden);
+}
+
+export function getHideReadStorageKey() {
+  return STORAGE_KEY_HIDE_READ;
 }
 
 export async function fetchReadItems() {

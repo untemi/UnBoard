@@ -5,6 +5,7 @@
 - The web frontend and browser extension share a single `extension/` directory embedded by the Rust server, removing `web/`, `extension/app/`, `extension/newtab.html`, and `scripts/sync-extension.sh`.
 - The server stores read RSS item URLs in `read-items.json` and exposes `/api/read-items` so read state stays synced across the web app and the browser extension.
 - Clicking or middle-clicking an RSS entry dims it in both clients, including `magnet:` and proxy links, and caches read state in `chrome.storage.local` or `localStorage`.
+- Each RSS widget header includes an auto-hiding eye toggle next to the refresh button that hides read items, re-adjusts `collapse-after` pagination, and persists its state per widget in frontend storage.
 - The server uses stale-while-revalidate widget caching with singleflight request deduplication, caches Open-Meteo geocoding lookups in memory, pre-warms server-backed widgets on startup, and exposes a batched `/api/widgets` endpoint.
 - The server persists `read-items.json` asynchronously, throttles config modification time checks to once per second, enables `TCP_NODELAY` and connection pooling on upstream HTTP requests, and serves bundled fonts and icons with 24-hour `Cache-Control` headers.
 - Both the web frontend and browser extension persist widget data locally and render stored widgets immediately on load without replacing cached content on offline or upstream errors. Failed widget refreshes keep existing data visible and highlight only the widget reload icon in red.

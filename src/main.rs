@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod cache;
 mod config;
+mod icons;
 mod read_items;
 mod widgets;
 
@@ -25,6 +26,7 @@ use crate::api::AppState;
 use crate::auth::SettingsLock;
 use crate::cache::WidgetCache;
 use crate::config::{resolve_default_config_path, LiveConfig};
+use crate::icons::IconCache;
 use crate::read_items::ReadItemsStore;
 use crate::widgets::WidgetContext;
 
@@ -153,10 +155,12 @@ async fn main() {
     let widget_ctx = WidgetContext::new().expect("failed to build HTTP client");
     let lock = SettingsLock::new(live_config.base_path());
     let read_items = ReadItemsStore::load(live_config.base_path());
+    let icons = Arc::new(IconCache::new(live_config.base_path()));
 
     let app_state = Arc::new(AppState {
         config: live_config,
         cache: WidgetCache::new(),
+        icons,
         widget_ctx,
         lock,
         read_items,
@@ -184,6 +188,9 @@ async fn main() {
         .route("/dashboard", get(api::dashboard))
         .route("/widgets", get(api::widgets_batch))
         .route("/widgets/{id}", get(api::widget_data))
+        .route("/icon", get(api::get_icon))
+        .route("/icons", get(api::get_icons_batch))
+        .route("/iconify/search", get(api::search_iconify))
         .route(
             "/read-items",
             get(api::get_read_items).post(api::mark_item_read),

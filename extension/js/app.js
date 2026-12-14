@@ -4,6 +4,7 @@ import {
   fetchWidgetData,
   fetchWidgetsBatch,
   getCachedWidgetData,
+  getCurrentIconTone,
   getExtensionVersion,
   getHideReadStorageKey,
   hydrateHideReadWidgets,
@@ -18,11 +19,12 @@ import {
   setCachedWidgetDataBatch,
   setSettingsToken,
   setWidgetHideRead,
+  syncDashboardIcons,
 } from './api.js';
 import { applyTheme } from './theme.js';
 import { el, svgIcon } from './utils.js';
 import { getWidgetRenderer, registerWidget } from './widgets/registry.js';
-import { renderBookmarks } from './widgets/bookmarks.js';
+import { hydrateBookmarkIconsInDom, renderBookmarks } from './widgets/bookmarks.js';
 import { renderCalendar } from './widgets/calendar.js';
 import { renderClock } from './widgets/clock.js';
 import { renderReleases } from './widgets/releases.js';
@@ -555,6 +557,11 @@ async function syncDashboardQuietly() {
     } else {
       applyReadClassesInDom();
     }
+    syncDashboardIcons(getCurrentIconTone())
+      .then((updated) => {
+        if (updated) hydrateBookmarkIconsInDom();
+      })
+      .catch(() => {});
   } catch {
     dashboardOffline = true;
   }
@@ -598,6 +605,12 @@ async function boot({ forceRefresh = false } = {}) {
     } else {
       applyReadClassesInDom();
     }
+
+    syncDashboardIcons(getCurrentIconTone())
+      .then((updated) => {
+        if (updated) hydrateBookmarkIconsInDom();
+      })
+      .catch(() => {});
   } catch (err) {
     dashboardOffline = true;
     if (!dashboardState) {

@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Replaced the weather widget bar chart with a compact Clock-style layout showing current temperature, condition icon, feels-like temperature, daily range bar, rain peak, daylight hours, and location.
+- Added a three-tier bookmark icon cache (client data-URI storage, server RAM cache, and 30-day local disk cache in `icon-cache/`), pre-warmed on server startup and synced via `/api/icons` and `/api/icon`.
+- Bookmark links now support Iconify paths (`iconify:prefix:name` or `prefix:name`) in addition to manual URLs, with a readable two-row bookmark editor in Settings featuring live icon previews, `Iconify` / `URL` mode switching, and an inline searchable Iconify selector backed by `/api/iconify/search`.
 
 ## v0.3.0
 

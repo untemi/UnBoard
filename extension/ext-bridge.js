@@ -11,6 +11,7 @@
   const KEY_WIDGET_CACHE = 'widgetDataCache';
   const KEY_READ_ITEMS = 'readItems';
   const KEY_HIDE_READ_WIDGETS = 'hideReadWidgets';
+  const KEY_ICON_CACHE = 'iconCache';
 
   function toOriginPattern(rawUrl) {
     try {
@@ -53,6 +54,7 @@
           KEY_WIDGET_CACHE,
           KEY_READ_ITEMS,
           KEY_HIDE_READ_WIDGETS,
+          KEY_ICON_CACHE,
         ]);
         return {
           dashboard: result[KEY_DASHBOARD_CACHE] || null,
@@ -65,9 +67,13 @@
             result[KEY_HIDE_READ_WIDGETS] && typeof result[KEY_HIDE_READ_WIDGETS] === 'object'
               ? result[KEY_HIDE_READ_WIDGETS]
               : {},
+          icons:
+            result[KEY_ICON_CACHE] && typeof result[KEY_ICON_CACHE] === 'object'
+              ? result[KEY_ICON_CACHE]
+              : {},
         };
       } catch {
-        return { dashboard: null, widgets: {}, readItems: [], hideReadWidgets: {} };
+        return { dashboard: null, widgets: {}, readItems: [], hideReadWidgets: {}, icons: {} };
       }
     },
 
@@ -148,6 +154,14 @@
           if (val && typeof val === 'object') callback(val);
         }
       });
+    },
+
+    async setIconCache(map) {
+      try {
+        await chrome.storage.local.set({ [KEY_ICON_CACHE]: map });
+      } catch {
+        // Ignore quota errors
+      }
     },
 
     async ensureHostPermission(rawUrl) {

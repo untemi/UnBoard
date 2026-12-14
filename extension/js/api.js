@@ -5,8 +5,10 @@ const STORAGE_KEY_CACHE = 'unboard_dashboard_cache';
 const STORAGE_KEY_WIDGETS = 'unboard_widget_cache';
 const STORAGE_KEY_READ = 'unboard_read_items';
 const STORAGE_KEY_HIDE_READ = 'unboard_hide_read_widgets';
+const STORAGE_KEY_ICONS = 'unboard_icon_cache';
 const SESSION_KEY_TOKEN = 'unboard_settings_token';
 const MAX_LOCAL_READ_ITEMS = 2000;
+const MAX_LOCAL_ICONS = 250;
 
 let memoryToken = '';
 let cachedApiBaseUrl = undefined;
@@ -14,6 +16,7 @@ let widgetDataCache = Object.create(null);
 let widgetCacheLoaded = false;
 let batchEndpointSupported = true;
 let hideReadWidgetsMap = Object.create(null);
+let iconDataCache = Object.create(null);
 const readItemsSet = new Set();
 
 function getBridge() {
@@ -104,6 +107,9 @@ export async function setApiBaseUrl(rawUrl) {
 }
 
 export async function loadBootCache() {
+  // Ensure cachedApiBaseUrl is warm before first synchronous render
+  await getApiBaseUrl();
+
   const bridge = getBridge();
   if (bridge && typeof bridge.getBootCache === 'function') {
     const boot = await bridge.getBootCache();
@@ -112,6 +118,8 @@ export async function loadBootCache() {
     widgetCacheLoaded = true;
     hydrateReadItems(boot.readItems, { persist: false });
     hydrateHideReadWidgets(boot.hideReadWidgets);
+    iconDataCache =
+      boot.icons && typeof boot.icons === 'object' ? { ...boot.icons } : Object.create(null);
     return boot.dashboard || null;
   }
 
@@ -148,6 +156,15 @@ export async function loadBootCache() {
     }
   } catch {
     // Ignore malformed local storage
+  }
+
+  try {
+    const rawIcons = localStorage.getItem(STORAGE_KEY_ICONS);
+    const parsedIcons = rawIcons ? JSON.parse(rawIcons) : null;
+    iconDataCache =
+      parsedIcons && typeof parsedIcons === 'object' ? { ...parsedIcons } : Object.create(null);
+  } catch {
+    iconDataCache = Object.create(null);
   }
 
   return dashboard;
@@ -439,6 +456,94 @@ export async function setWidgetHideRead(widgetId, hidden) {
 
 export function getHideReadStorageKey() {
   return STORAGE_KEY_HIDE_READ;
+}
+
+export function getCurrentIconTone() {
+  return document.documentElement.dataset.scheme === 'light' ? 'light' : 'dark';
+}
+
+function iconCacheKey(rawRef, tone) {
+  return `${tone}|${(rawRef || '').trim()}`;
+}
+
+export function getCachedIconDataUri(rawRef, tone = getCurrentIconTone()) {
+  if (!rawRef || typeof rawRef !== 'string') return null;
+  const val = iconDataCache[iconCacheKey(rawRef, tone)];
+  return typeof val === 'string' && val.startsWith('data:image/') ? val : null;
+}
+
+export function buildIconProxyUrl(rawRef, tone = getCurrentIconTone()) {
+  const base = cachedApiBaseUrl || '';
+  const qs = `ref=${encodeURIComponent(rawRef.trim())}&tone=${encodeURIComponent(tone)}`;
+  return buildUrl(base, `/api/icon?${qs}`);
+}
+
+async function persistIconCache() {
+  const keys = Object.keys(iconDataCache);
+  if (keys.length > MAX_LOCAL_ICONS) {
+    const trimmed = Object.create(null);
+    for (const k of keys.slice(-MAX_LOCAL_ICONS)) {
+      trimmed[k] = iconDataCache[k];
+    }
+    iconDataCache = trimmed;
+  }
+  const plain = { ...iconDataCache };
+  const bridge = getBridge();
+  if (bridge && typeof bridge.setIconCache === 'function') {
+    await bridge.setIconCache(plain);
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY_ICONS, JSON.stringify(plain));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function syncDashboardIcons(tone = getCurrentIconTone()) {
+  const base = await getApiBaseUrl();
+  const resp = await fetch(buildUrl(base, `/api/icons?tone=${encodeURIComponent(tone)}`), {
+    headers: { Accept: 'application/json' },
+  });
+  if (!resp.ok) return false;
+  const payload = await resp.json().catch(() => ({}));
+  const map = payload.icons && typeof payload.icons === 'object' ? payload.icons : null;
+  if (!map) return false;
+
+  const actualTone = payload.tone === 'light' ? 'light' : 'dark';
+  let changed = false;
+  const validKeysForTone = new Set();
+
+  for (const [rawRef, dataUri] of Object.entries(map)) {
+    if (typeof dataUri !== 'string' || !dataUri.startsWith('data:image/')) continue;
+    const key = iconCacheKey(rawRef, actualTone);
+    validKeysForTone.add(key);
+    if (iconDataCache[key] !== dataUri) {
+      iconDataCache[key] = dataUri;
+      changed = true;
+    }
+  }
+
+  // Prune stale icons for this tone that are no longer in the config
+  const prefix = `${actualTone}|`;
+  for (const existingKey of Object.keys(iconDataCache)) {
+    if (existingKey.startsWith(prefix) && !validKeysForTone.has(existingKey)) {
+      delete iconDataCache[existingKey];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    await persistIconCache();
+  }
+  return changed;
+}
+
+export async function searchIconify(query, limit = 36) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) return { icons: [], total: 0 };
+  const params = new URLSearchParams({ q: trimmed, limit: String(limit) });
+  return await requestJson(`/api/iconify/search?${params.toString()}`);
 }
 
 export async function fetchReadItems() {

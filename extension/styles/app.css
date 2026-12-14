@@ -1543,7 +1543,197 @@
     background-color: var(--color-background);
     display: flex;
     flex-direction: column;
+    gap: 0.8rem;
+  }
+
+  .bookmark-link-card {
+    border: 1px solid var(--color-separator);
+    border-radius: var(--border-radius);
+    padding: 0.85rem;
+    background-color: var(--color-widget-background);
+    display: flex;
+    flex-direction: column;
     gap: 0.7rem;
+  }
+
+  .bookmark-link-top {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .bookmark-icon-preview {
+    width: 3rem;
+    height: 3rem;
+    flex-shrink: 0;
+    border-radius: var(--border-radius);
+    border: 1px solid var(--color-separator);
+    background-color: var(--color-widget-background-highlight);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .bookmark-icon-preview-fallback {
+    font-size: var(--font-size-h5);
+    color: var(--color-primary);
+  }
+
+  .bookmark-field-title {
+    flex: 0 1 15rem;
+    min-width: 9rem;
+  }
+
+  .bookmark-field-url {
+    flex: 1 1 16rem;
+    min-width: 10rem;
+  }
+
+  .bookmark-link-icon-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .bookmark-link-icon-row .field-input {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+  }
+
+  .bookmark-icon-label {
+    font-size: var(--font-size-h5);
+    color: var(--color-text-base);
+    flex-shrink: 0;
+    min-width: 3rem;
+    text-align: center;
+  }
+
+  .icon-mode-switch {
+    display: inline-flex;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background-color: var(--color-background);
+    padding: 2px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .icon-mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--color-text-base);
+    font-size: var(--font-size-h6);
+    padding: 0.25rem 0.7rem;
+    border-radius: calc(var(--border-radius) - 2px);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .icon-mode-btn:hover {
+    color: var(--color-text-highlight);
+  }
+
+  .icon-mode-btn.is-active {
+    background-color: var(--color-widget-background-highlight);
+    color: var(--color-primary);
+  }
+
+  .iconify-picker {
+    border-top: 1px solid var(--color-separator);
+    padding-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .iconify-picker[hidden] {
+    display: none;
+  }
+
+  .iconify-picker-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+  }
+
+  .iconify-picker-bar .field-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .iconify-picker-status {
+    font-size: var(--font-size-h6);
+    color: var(--color-text-base);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .iconify-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.5rem;
+    max-height: 20rem;
+    overflow-y: auto;
+    padding-right: 0.2rem;
+  }
+
+  .iconify-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.7rem 0.5rem;
+    border-radius: var(--border-radius);
+    border: 1px solid var(--color-separator);
+    background-color: var(--color-background);
+    color: var(--color-text-highlight);
+    cursor: pointer;
+    min-width: 0;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .iconify-tile:hover {
+    border-color: var(--color-text-base);
+    background-color: var(--color-widget-background-highlight);
+  }
+
+  .iconify-tile.is-selected {
+    border-color: var(--color-primary);
+    background-color: color-mix(in srgb, var(--color-primary) 12%, var(--color-background));
+  }
+
+  .iconify-tile-img {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+  }
+
+  .iconify-tile-name {
+    font-size: var(--font-size-h6);
+    color: var(--color-text-highlight);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .iconify-tile-set {
+    font-size: 1rem;
+    color: var(--color-text-base);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .iconify-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 1.4rem 0;
+    font-size: var(--font-size-h5);
+    color: var(--color-text-base);
   }
 
   .password-row {
@@ -1592,6 +1782,10 @@
   .btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  .btn[hidden] {
+    display: none;
   }
 
   .btn-secondary {

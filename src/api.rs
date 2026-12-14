@@ -13,12 +13,14 @@ use tokio::task::JoinSet;
 use crate::auth::SettingsLock;
 use crate::cache::{CacheLookup, CachedPayload, RefreshLease, WidgetCache};
 use crate::config::{LiveConfig, RawConfig, ResolvedWidget};
+use crate::icons::{collect_configured_icon_refs, IconCache};
 use crate::read_items::ReadItemsStore;
 use crate::widgets::{fetch_widget_data, WidgetContext};
 
 pub struct AppState {
     pub config: LiveConfig,
     pub cache: WidgetCache,
+    pub icons: Arc<IconCache>,
     pub widget_ctx: WidgetContext,
     pub lock: SettingsLock,
     pub read_items: ReadItemsStore,
@@ -36,6 +38,35 @@ pub struct BatchWidgetQuery {
     pub ids: Option<String>,
     #[serde(default)]
     pub refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IconQuery {
+    #[serde(rename = "ref")]
+    pub icon_ref: String,
+    #[serde(default = "default_icon_tone")]
+    pub tone: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IconsBatchQuery {
+    #[serde(default)]
+    pub tone: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IconifySearchQuery {
+    pub q: String,
+    #[serde(default = "default_iconify_limit")]
+    pub limit: usize,
+}
+
+fn default_icon_tone() -> String {
+    "dark".to_string()
+}
+
+fn default_iconify_limit() -> usize {
+    36
 }
 
 #[derive(Debug, Serialize)]
@@ -257,16 +288,28 @@ async fn resolve_widget_payload(
 pub fn prewarm_widgets(state: Arc<AppState>) {
     tokio::spawn(async move {
         let cfg = state.config.get().await;
+
+        // Pre-warm bookmark icons in parallel alongside server-backed widgets
+        let icon_refs = collect_configured_icon_refs(&cfg);
+        let icon_tone = if cfg.theme.light { "light" } else { "dark" };
+        let mut icon_set = JoinSet::new();
+        for raw_ref in icon_refs {
+            let icons = Arc::clone(&state.icons);
+            let http = state.widget_ctx.http.clone();
+            let tone = icon_tone.to_string();
+            icon_set.spawn(async move {
+                if let Err(err) = icons.get_or_fetch(&raw_ref, &tone, &http).await {
+                    tracing::debug!("Icon pre-warm for `{raw_ref}` failed: {err}");
+                }
+            });
+        }
+
         let targets: Vec<ResolvedWidget> = cfg
             .widgets_by_id
             .values()
             .filter(|w| w.needs_fetch)
             .cloned()
             .collect();
-
-        if targets.is_empty() {
-            return;
-        }
 
         let mut set = JoinSet::new();
         for widget in targets {
@@ -279,7 +322,80 @@ pub fn prewarm_widgets(state: Arc<AppState>) {
         }
 
         while set.join_next().await.is_some() {}
+        while icon_set.join_next().await.is_some() {}
     });
+}
+
+pub async fn get_icon(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<IconQuery>,
+) -> Response {
+    match state
+        .icons
+        .get_or_fetch(&query.icon_ref, &query.tone, &state.widget_ctx.http)
+        .await
+    {
+        Ok(icon) => {
+            let mut resp = icon.bytes.into_response();
+            if let Ok(ct) = axum::http::HeaderValue::from_str(&icon.content_type) {
+                resp.headers_mut().insert(header::CONTENT_TYPE, ct);
+            }
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("public, max-age=2592000, immutable"),
+            );
+            resp.headers_mut().insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                axum::http::HeaderValue::from_static("nosniff"),
+            );
+            resp
+        }
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn get_icons_batch(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<IconsBatchQuery>,
+) -> impl IntoResponse {
+    let cfg = state.config.get().await;
+    let tone = query.tone.unwrap_or_else(|| {
+        if cfg.theme.light {
+            "light".to_string()
+        } else {
+            "dark".to_string()
+        }
+    });
+    let icons = state
+        .icons
+        .collect_dashboard_icons_map(&cfg, &tone, &state.widget_ctx.http)
+        .await;
+    Json(json!({
+        "tone": tone,
+        "icons": icons,
+    }))
+}
+
+pub async fn search_iconify(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<IconifySearchQuery>,
+) -> impl IntoResponse {
+    match state
+        .icons
+        .search_iconify(&query.q, query.limit, &state.widget_ctx.http)
+        .await
+    {
+        Ok(payload) => Json(payload).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 pub async fn widget_data(

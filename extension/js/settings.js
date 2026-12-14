@@ -22,6 +22,15 @@ import {
 import { applyTheme } from './theme.js';
 import { el, parseHslTriplet, svgIcon } from './utils.js';
 
+const ICONIFY_FILTER_SETS = [
+  { id: '', label: 'All' },
+  { id: 'simple-icons', label: 'simple-icons' },
+  { id: 'mdi', label: 'mdi' },
+  { id: 'lucide', label: 'lucide' },
+  { id: 'logos', label: 'logos' },
+  { id: 'tabler', label: 'tabler' },
+];
+
 const POPULAR_ICONIFY_ICONS = [
   'simple-icons:github',
   'simple-icons:youtube',
@@ -45,8 +54,14 @@ const POPULAR_ICONIFY_ICONS = [
   'simple-icons:jellyfin',
   'simple-icons:homeassistant',
   'mdi:home',
+  'mdi:server',
+  'mdi:folder',
   'lucide:terminal',
   'lucide:globe',
+  'lucide:bookmark',
+  'logos:rust',
+  'logos:docker-icon',
+  'tabler:brand-github',
 ];
 
 function parseIconSource(rawIcon) {
@@ -497,6 +512,201 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
   ]);
 
   dialog.replaceChildren(el('div', { class: 'settings-layout' }, [sidebar, mainArea]));
+
+  // --- Reusable Iconify Picker Popup (<dialog closedby="any">) ---
+  const iconifyDialog = el('dialog', {
+    class: 'iconify-dialog',
+    closedby: 'any',
+    'aria-labelledby': 'iconify-dialog-title',
+  });
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    iconifyDialog.addEventListener('click', (event) => {
+      if (event.target !== iconifyDialog) return;
+      const rect = iconifyDialog.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) iconifyDialog.close();
+    });
+  }
+
+  let iconifyActiveValue = '';
+  let iconifyActivePrefix = '';
+  let iconifyOnSelect = null;
+  let iconifySearchTimer = null;
+  let iconifySearchSeq = 0;
+
+  const iconifyTitleEl = el('h3', {
+    id: 'iconify-dialog-title',
+    class: 'iconify-dialog-title',
+    text: 'Choose Icon',
+  });
+  const iconifyTargetEl = el('span', { class: 'iconify-dialog-target' });
+  const iconifyCloseBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'settings-close-btn',
+      'aria-label': 'Close icon picker',
+      on: { click: () => iconifyDialog.close() },
+    },
+    [svgIcon('0 0 24 24', ['M18 6 6 18', 'M6 6l12 12'], 16)],
+  );
+
+  const iconifySearchInput = el('input', {
+    type: 'search',
+    class: 'field-input field-input-full',
+    placeholder: 'Search icons...',
+    'aria-label': 'Search Iconify icons',
+    spellcheck: 'false',
+  });
+  const iconifyStatusEl = el('div', { class: 'iconify-picker-status', text: 'Popular' });
+  const iconifyGridEl = el('div', { class: 'iconify-dialog-grid' });
+
+  const iconifyFilterButtons = ICONIFY_FILTER_SETS.map((setInfo) =>
+    el('button', {
+      type: 'button',
+      class: 'pill-btn iconify-filter-pill',
+      dataset: { prefix: setInfo.id },
+      'aria-pressed': String(setInfo.id === ''),
+      text: setInfo.label,
+      on: {
+        click: () => {
+          iconifyActivePrefix = setInfo.id;
+          for (const b of iconifyFilterButtons) {
+            b.setAttribute('aria-pressed', String(b.dataset.prefix === iconifyActivePrefix));
+          }
+          runIconifyPopupSearch(iconifySearchInput.value);
+        },
+      },
+    }),
+  );
+
+  function renderIconifyPopupTiles(iconNames) {
+    if (!Array.isArray(iconNames) || iconNames.length === 0) {
+      iconifyGridEl.replaceChildren(
+        el('div', { class: 'iconify-empty', text: 'No icons found.' }),
+      );
+      return;
+    }
+    const tone = getCurrentIconTone();
+    const activeNorm = iconifyActiveValue.trim().toLowerCase();
+    const tiles = iconNames.map((fullName) => {
+      const [prefix, ...rest] = fullName.split(':');
+      const shortName = rest.join(':') || fullName;
+      const isSelected = activeNorm === fullName.toLowerCase();
+      const ref = `iconify:${fullName}`;
+      const src = getCachedIconDataUri(ref, tone) || buildIconProxyUrl(ref, tone);
+      return el(
+        'button',
+        {
+          type: 'button',
+          class: isSelected ? 'iconify-tile is-selected' : 'iconify-tile',
+          title: fullName,
+          on: {
+            click: () => {
+              if (typeof iconifyOnSelect === 'function') {
+                iconifyOnSelect(fullName);
+              }
+              iconifyDialog.close();
+            },
+          },
+        },
+        [
+          el('img', {
+            class: 'iconify-tile-img',
+            src,
+            alt: '',
+            width: 24,
+            height: 24,
+            loading: 'lazy',
+            decoding: 'async',
+          }),
+          el('span', { class: 'iconify-tile-name', text: shortName }),
+          el('span', { class: 'iconify-tile-set', text: prefix || '' }),
+        ],
+      );
+    });
+    iconifyGridEl.replaceChildren(...tiles);
+  }
+
+  async function runIconifyPopupSearch(rawQuery) {
+    const trimmed = rawQuery.trim();
+    const seq = ++iconifySearchSeq;
+    if (!trimmed) {
+      const filtered = iconifyActivePrefix
+        ? POPULAR_ICONIFY_ICONS.filter((n) => n.startsWith(`${iconifyActivePrefix}:`))
+        : POPULAR_ICONIFY_ICONS;
+      iconifyStatusEl.textContent = iconifyActivePrefix ? `${filtered.length} popular` : 'Popular';
+      renderIconifyPopupTiles(filtered);
+      return;
+    }
+    iconifyStatusEl.textContent = 'Searching...';
+    try {
+      const res = await searchIconify(trimmed, 48, iconifyActivePrefix);
+      if (seq !== iconifySearchSeq) return;
+      const list = Array.isArray(res.icons) ? res.icons : [];
+      const total = typeof res.total === 'number' ? res.total : list.length;
+      iconifyStatusEl.textContent = list.length > 0 ? `${total} matches` : 'No matches';
+      renderIconifyPopupTiles(list);
+    } catch (err) {
+      if (seq !== iconifySearchSeq) return;
+      iconifyStatusEl.textContent = err.message || 'Offline';
+      const fallback = POPULAR_ICONIFY_ICONS.filter(
+        (n) =>
+          (!iconifyActivePrefix || n.startsWith(`${iconifyActivePrefix}:`)) &&
+          n.toLowerCase().includes(trimmed.toLowerCase()),
+      );
+      renderIconifyPopupTiles(fallback);
+    }
+  }
+
+  iconifySearchInput.addEventListener('input', () => {
+    clearTimeout(iconifySearchTimer);
+    iconifySearchTimer = setTimeout(() => {
+      runIconifyPopupSearch(iconifySearchInput.value);
+    }, 220);
+  });
+
+  iconifyDialog.replaceChildren(
+    el('div', { class: 'iconify-dialog-shell' }, [
+      el('div', { class: 'iconify-dialog-head' }, [
+        el('div', { class: 'flex items-center gap-10 min-width-0' }, [
+          iconifyTitleEl,
+          iconifyTargetEl,
+        ]),
+        iconifyCloseBtn,
+      ]),
+      el('div', { class: 'iconify-dialog-controls' }, [
+        el('div', { class: 'iconify-picker-bar' }, [iconifySearchInput, iconifyStatusEl]),
+        el('div', { class: 'pill-bar' }, iconifyFilterButtons),
+      ]),
+      el('div', { class: 'iconify-dialog-body' }, [iconifyGridEl]),
+    ]),
+  );
+  document.body.appendChild(iconifyDialog);
+
+  function openIconifyPicker({ title, currentValue, onSelect }) {
+    iconifyTargetEl.textContent = title || '';
+    iconifyActiveValue = currentValue || '';
+    iconifyActivePrefix = '';
+    iconifyOnSelect = onSelect;
+    iconifySearchInput.value = '';
+    for (const b of iconifyFilterButtons) {
+      b.setAttribute('aria-pressed', String(b.dataset.prefix === ''));
+    }
+    runIconifyPopupSearch('');
+    if (!iconifyDialog.open) {
+      iconifyDialog.showModal();
+    }
+    queueMicrotask(() => iconifySearchInput.focus());
+  }
+
+  dialog.addEventListener('close', () => {
+    if (iconifyDialog.open) iconifyDialog.close();
+  });
 
   function updateSidebarChrome() {
     badgeOverride.hidden = !status.has_override;
@@ -1166,12 +1376,14 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           const parsedIcon = parseIconSource(lnk.icon);
           let iconMode = parsedIcon.mode;
           let iconDraftValue = parsedIcon.value;
-          let pickerOpen = false;
           let previewTimer = null;
-          let searchTimer = null;
-          let searchSeq = 0;
 
-          const previewBox = el('div', { class: 'bookmark-icon-preview', 'aria-hidden': 'true' });
+          const previewBox = el('button', {
+            type: 'button',
+            class: 'bookmark-icon-preview',
+            title: 'Choose icon',
+            'aria-label': `Choose icon for ${lnk.title || 'bookmark'}`,
+          });
           renderIconPreviewBox(previewBox, lnk.icon, lnk.title);
 
           function schedulePreview() {
@@ -1248,27 +1460,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           const browseBtn = el('button', {
             type: 'button',
             class: 'btn btn-sm btn-secondary',
-            text: 'Browse',
+            text: 'Pick',
             hidden: iconMode !== 'iconify',
           });
-
-          const pickerPanel = el('div', { class: 'iconify-picker', hidden: true });
-          const pickerSearch = el('input', {
-            type: 'search',
-            class: 'field-input',
-            placeholder: 'Search Iconify (e.g. github, linux, home, music)...',
-            'aria-label': 'Search Iconify icons',
-            spellcheck: 'false',
-          });
-          const pickerStatus = el('div', {
-            class: 'iconify-picker-status',
-            text: 'Popular icons',
-          });
-          const pickerGrid = el('div', { class: 'iconify-grid' });
-          pickerPanel.append(
-            el('div', { class: 'iconify-picker-bar' }, [pickerSearch, pickerStatus]),
-            pickerGrid,
-          );
 
           function commitIconValue(nextVal, { immediatePreview = false } = {}) {
             iconDraftValue = nextVal;
@@ -1288,91 +1482,20 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
             }
           }
 
-          function renderPickerTiles(iconNames) {
-            if (!Array.isArray(iconNames) || iconNames.length === 0) {
-              pickerGrid.replaceChildren(
-                el('div', { class: 'iconify-empty', text: 'No matching icons found.' }),
-              );
-              return;
+          function openPickerForLink() {
+            if (iconMode !== 'iconify') {
+              switchIconMode('iconify');
             }
-            const tone = getCurrentIconTone();
-            const activeNorm =
-              iconMode === 'iconify' ? iconDraftValue.trim().toLowerCase() : '';
-            const tiles = iconNames.map((fullName) => {
-              const [prefix, ...rest] = fullName.split(':');
-              const shortName = rest.join(':') || fullName;
-              const isSelected = activeNorm === fullName.toLowerCase();
-              const ref = `iconify:${fullName}`;
-              const src = getCachedIconDataUri(ref, tone) || buildIconProxyUrl(ref, tone);
-              return el(
-                'button',
-                {
-                  type: 'button',
-                  class: isSelected ? 'iconify-tile is-selected' : 'iconify-tile',
-                  title: fullName,
-                  on: {
-                    click: () => {
-                      iconMode = 'iconify';
-                      iconInput.value = fullName;
-                      commitIconValue(fullName, { immediatePreview: true });
-                      pickerOpen = false;
-                      pickerPanel.hidden = true;
-                      browseBtn.textContent = 'Browse';
-                    },
-                  },
-                },
-                [
-                  el('img', {
-                    class: 'iconify-tile-img',
-                    src,
-                    alt: '',
-                    width: 20,
-                    height: 20,
-                    loading: 'lazy',
-                    decoding: 'async',
-                  }),
-                  el('span', { class: 'iconify-tile-name', text: shortName }),
-                  el('span', { class: 'iconify-tile-set', text: prefix || '' }),
-                ],
-              );
+            openIconifyPicker({
+              title: lnk.title || 'Bookmark',
+              currentValue: iconDraftValue,
+              onSelect: (fullName) => {
+                iconMode = 'iconify';
+                iconInput.value = fullName;
+                commitIconValue(fullName, { immediatePreview: true });
+              },
             });
-            pickerGrid.replaceChildren(...tiles);
           }
-
-          async function runIconifySearch(q) {
-            const trimmed = q.trim();
-            const seq = ++searchSeq;
-            if (!trimmed) {
-              pickerStatus.textContent = 'Popular icons';
-              renderPickerTiles(POPULAR_ICONIFY_ICONS);
-              return;
-            }
-            pickerStatus.textContent = 'Searching…';
-            try {
-              const res = await searchIconify(trimmed, 36);
-              if (seq !== searchSeq) return;
-              const list = Array.isArray(res.icons) ? res.icons : [];
-              const total = typeof res.total === 'number' ? res.total : list.length;
-              pickerStatus.textContent =
-                list.length > 0 ? `${total} matches` : 'No matches';
-              renderPickerTiles(list);
-            } catch (err) {
-              if (seq !== searchSeq) return;
-              pickerStatus.textContent = err.message || 'Search failed';
-              renderPickerTiles(
-                POPULAR_ICONIFY_ICONS.filter((name) =>
-                  name.toLowerCase().includes(trimmed.toLowerCase()),
-                ),
-              );
-            }
-          }
-
-          pickerSearch.addEventListener('input', () => {
-            clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => {
-              runIconifySearch(pickerSearch.value);
-            }, 240);
-          });
 
           iconInput.addEventListener('input', () => {
             commitIconValue(iconInput.value);
@@ -1383,17 +1506,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
             commitIconValue('', { immediatePreview: true });
           });
 
-          browseBtn.addEventListener('click', () => {
-            pickerOpen = !pickerOpen;
-            pickerPanel.hidden = !pickerOpen;
-            browseBtn.textContent = pickerOpen ? 'Close' : 'Browse';
-            if (pickerOpen) {
-              if (!pickerGrid.hasChildNodes()) {
-                renderPickerTiles(POPULAR_ICONIFY_ICONS);
-              }
-              pickerSearch.focus();
-            }
-          });
+          browseBtn.addEventListener('click', openPickerForLink);
+          previewBox.addEventListener('click', openPickerForLink);
 
           const btnModeIconify = el('button', {
             type: 'button',
@@ -1426,11 +1540,6 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
               nextMode === 'iconify' ? 'Iconify icon path' : 'Manual icon URL',
             );
             browseBtn.hidden = nextMode !== 'iconify';
-            if (nextMode !== 'iconify' && pickerOpen) {
-              pickerOpen = false;
-              pickerPanel.hidden = true;
-              browseBtn.textContent = 'Browse';
-            }
 
             // Clear incompatible text when switching modes so users never save invalid values
             const current = iconInput.value.trim();
@@ -1460,7 +1569,6 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
                 browseBtn,
                 clearIconBtn,
               ]),
-              pickerPanel,
             ]),
           );
         });

@@ -1636,6 +1636,7 @@
   .bookmark-icon-preview {
     width: 3.4rem;
     height: 3.4rem;
+    padding: 0;
     flex-shrink: 0;
     border-radius: var(--border-radius);
     border: 1px solid var(--settings-border);
@@ -1643,6 +1644,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .bookmark-icon-preview:hover {
+    border-color: var(--color-primary);
+    background-color: var(--settings-surface-3);
   }
 
   .bookmark-icon-preview-fallback {
@@ -1699,22 +1707,78 @@
     color: var(--color-primary);
   }
 
-  .iconify-picker {
-    border-top: 1px solid var(--settings-border);
-    padding-top: 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
+  /* Dedicated Iconify Picker Popup Dialog */
+  .iconify-dialog {
+    --settings-surface-1: hsl(var(--bghs), calc(var(--scheme) ((var(--scheme) var(--bgl)) + 3%)));
+    --settings-surface-2: hsl(var(--bghs), calc(var(--scheme) ((var(--scheme) var(--bgl)) + 5.5%)));
+    --settings-surface-3: hsl(var(--bghs), calc(var(--scheme) ((var(--scheme) var(--bgl)) + 8.5%)));
+    --settings-border: var(--color-popover-border);
+
+    width: min(640px, calc(100vw - 32px));
+    height: min(76dvh, 540px);
+    padding: 0;
+    background-color: var(--color-background);
+    color: var(--color-text-paragraph);
+    border: 1px solid var(--settings-border);
+    border-radius: calc(var(--border-radius) + 3px);
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.78);
+    overflow: hidden;
   }
 
-  .iconify-picker[hidden] {
-    display: none;
+  .iconify-dialog[open] {
+    display: flex;
+  }
+
+  .iconify-dialog::backdrop {
+    background-color: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
+  }
+
+  .iconify-dialog-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .iconify-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.2rem 1.6rem;
+    background-color: var(--settings-surface-1);
+    border-bottom: 1px solid var(--settings-border);
+  }
+
+  .iconify-dialog-title {
+    font-size: var(--font-size-h2);
+    color: var(--color-text-highlight);
+    flex-shrink: 0;
+  }
+
+  .iconify-dialog-target {
+    font-size: var(--font-size-base);
+    color: var(--color-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .iconify-dialog-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding: 1.2rem 1.6rem;
+    background-color: var(--settings-surface-1);
+    border-bottom: 1px solid var(--settings-border);
   }
 
   .iconify-picker-bar {
     display: flex;
     align-items: center;
-    gap: 0.9rem;
+    gap: 1rem;
   }
 
   .iconify-picker-bar .field-input {
@@ -1729,21 +1793,30 @@
     flex-shrink: 0;
   }
 
-  .iconify-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-    gap: 0.6rem;
-    max-height: 22rem;
+  .iconify-filter-pill {
+    padding: 0.35rem 0.9rem;
+    font-size: var(--font-size-h5);
+  }
+
+  .iconify-dialog-body {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding-right: 0.25rem;
+    padding: 1.4rem 1.6rem;
+  }
+
+  .iconify-dialog-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+    gap: 0.75rem;
   }
 
   .iconify-tile {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.35rem;
-    padding: 0.85rem 0.6rem;
+    gap: 0.45rem;
+    padding: 1rem 0.7rem;
     border-radius: var(--border-radius);
     border: 1px solid var(--settings-border);
     background-color: var(--settings-surface-1);
@@ -1764,8 +1837,8 @@
   }
 
   .iconify-tile-img {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     object-fit: contain;
   }
 
@@ -1790,7 +1863,7 @@
   .iconify-empty {
     grid-column: 1 / -1;
     text-align: center;
-    padding: 1.6rem 0;
+    padding: 2.4rem 0;
     font-size: var(--font-size-base);
     color: var(--color-text-paragraph);
   }

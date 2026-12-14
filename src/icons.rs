@@ -263,14 +263,23 @@ impl IconCache {
         &self,
         query: &str,
         limit: usize,
+        prefix: Option<&str>,
         http: &reqwest::Client,
     ) -> Result<Value, String> {
         let cleaned = query.trim();
         if cleaned.is_empty() {
             return Ok(json!({ "icons": [], "total": 0 }));
         }
+        let clean_prefix = prefix
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && is_valid_iconify_part(s));
         let clamped_limit = limit.clamp(1, 48);
-        let cache_key = format!("{}|{}", cleaned.to_ascii_lowercase(), clamped_limit);
+        let cache_key = format!(
+            "{}|{}|{}",
+            cleaned.to_ascii_lowercase(),
+            clean_prefix.unwrap_or(""),
+            clamped_limit
+        );
 
         {
             let guard = self.search_cache.read().await;
@@ -282,11 +291,13 @@ impl IconCache {
         }
 
         let limit_str = clamped_limit.to_string();
-        let url = reqwest::Url::parse_with_params(
-            "https://api.iconify.design/search",
-            &[("query", cleaned), ("limit", limit_str.as_str())],
-        )
-        .map_err(|e| format!("Invalid Iconify query: {e}"))?;
+        let mut params: Vec<(&str, &str)> =
+            vec![("query", cleaned), ("limit", limit_str.as_str())];
+        if let Some(p) = clean_prefix {
+            params.push(("prefix", p));
+        }
+        let url = reqwest::Url::parse_with_params("https://api.iconify.design/search", &params)
+            .map_err(|e| format!("Invalid Iconify query: {e}"))?;
 
         let resp = http
             .get(url)

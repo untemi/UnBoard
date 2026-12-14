@@ -59,6 +59,8 @@ pub struct IconifySearchQuery {
     pub q: String,
     #[serde(default = "default_iconify_limit")]
     pub limit: usize,
+    #[serde(default)]
+    pub prefix: Option<String>,
 }
 
 fn default_icon_tone() -> String {
@@ -386,7 +388,12 @@ pub async fn search_iconify(
 ) -> impl IntoResponse {
     match state
         .icons
-        .search_iconify(&query.q, query.limit, &state.widget_ctx.http)
+        .search_iconify(
+            &query.q,
+            query.limit,
+            query.prefix.as_deref(),
+            &state.widget_ctx.http,
+        )
         .await
     {
         Ok(payload) => Json(payload).into_response(),

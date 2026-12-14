@@ -539,10 +539,11 @@ export async function syncDashboardIcons(tone = getCurrentIconTone()) {
   return changed;
 }
 
-export async function searchIconify(query, limit = 36) {
+export async function searchIconify(query, limit = 36, prefix = '') {
   const trimmed = (query || '').trim();
   if (!trimmed) return { icons: [], total: 0 };
   const params = new URLSearchParams({ q: trimmed, limit: String(limit) });
+  if (prefix) params.set('prefix', prefix);
   return await requestJson(`/api/iconify/search?${params.toString()}`);
 }
 

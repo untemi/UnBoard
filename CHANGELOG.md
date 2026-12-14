@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.4.0
 
-- Replaced the weather widget bar chart with a compact Clock-style layout showing current temperature, condition icon, feels-like temperature, daily range bar, rain peak, daylight hours, and location.
-- Added a three-tier bookmark icon cache (client data-URI storage, server RAM cache, and 30-day local disk cache in `icon-cache/`), pre-warmed on server startup and synced via `/api/icons` and `/api/icon`.
-- Bookmark links now support Iconify paths (`iconify:prefix:name` or `prefix:name`) in addition to manual URLs, with a two-row bookmark editor in Settings featuring live icon previews, `Iconify` / `URL` mode switching, and a popup Iconify selector with collection filters backed by `/api/iconify/search`.
-- Redesigned the Settings dialog with larger high-contrast labels, a stepped surface hierarchy across columns, widgets, groups, and inputs, a 2x2 color tile grid, and concise copy without helper paragraphs.
+- The weather widget uses a Clock-style layout showing current temperature, a day/night condition icon, feels-like temperature, a daily min/max range bar, peak rain chance, daylight hours, and location.
+- Bookmark icons use a three-tier cache combining local client data-URI storage, server memory caching, and a 30-day disk cache in `icon-cache/`. The server pre-warms configured bookmark icons on startup and serves them through `/api/icons` and `/api/icon`.
+- Bookmark links accept Iconify paths (`iconify:prefix:name` or `prefix:name`) alongside manual URLs. Each link card in Settings includes a live icon preview, an `Iconify` / `URL` mode switch, and a popup Iconify picker with collection filters backed by `/api/iconify/search`.
+- The Settings dialog uses larger high-contrast labels, stepped surface contrast across columns, widgets, groups, and inputs, a 2x2 color swatch grid, and direct labels without helper paragraphs.
 
 ## v0.3.0
 

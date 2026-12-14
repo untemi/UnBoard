@@ -86,21 +86,20 @@ export function renderWeather(container, widget, payload) {
   const pct = span > 0 ? Math.max(0, Math.min(1, (currentTemp - minT) / span)) : 0.5;
   const dotLeft = `${(pct * 100).toFixed(1)}%`;
 
-  // Top row (Clock-style left/right split)
+  // Top row (Clock-style left/right split & exact Clock text contrast)
   const tempEl = el('div', {
     class: 'weather-temp color-highlight',
     text: `${currentTemp}${unitSymbol}`,
   });
   const condEl = el('div', {
-    class: 'color-subdue size-h5',
     text: payload.condition || 'Weather',
   });
 
   const iconEl = el('div', { class: 'weather-icon' }, [
-    svgIcon('0 0 24 24', weatherIconPaths(payload.weather_code, isDay), 18),
+    svgIcon('0 0 24 24', weatherIconPaths(payload.weather_code, isDay), 20),
   ]);
   const feelsEl = el('div', {
-    class: 'color-subdue size-h5 weather-num',
+    class: 'weather-num',
     text: `Feels ${feelsLike}°`,
   });
 
@@ -111,7 +110,7 @@ export function renderWeather(container, widget, payload) {
 
   // Daily range bar with current temperature position
   const rangeRow = el('div', { class: 'weather-range weather-num' }, [
-    el('span', { class: 'color-subdue size-h5', text: `${minT}°` }),
+    el('span', { class: 'size-h5', text: `${minT}°` }),
     el('div', { class: 'weather-range-track', 'aria-hidden': 'true' }, [
       el('div', { class: 'weather-range-fill' }),
       el('div', {
@@ -119,7 +118,7 @@ export function renderWeather(container, widget, payload) {
         styleVars: { '--weather-dot-pos': dotLeft },
       }),
     ]),
-    el('span', { class: 'color-subdue size-h5', text: `${maxT}°` }),
+    el('span', { class: 'size-h5', text: `${maxT}°` }),
   ]);
 
   // Compact Clock-style telemetry rows
@@ -145,9 +144,9 @@ export function renderWeather(container, widget, payload) {
 
   rows.push(
     el('li', { class: 'flex justify-between items-center gap-10' }, [
-      el('span', { class: 'color-subdue', text: 'Rain' }),
+      el('span', { text: 'Rain' }),
       el('span', {
-        class: hasRainChance ? 'weather-rain-accent weather-num' : 'weather-num',
+        class: hasRainChance ? 'weather-rain-accent weather-num' : 'color-highlight weather-num',
         text: rainText,
       }),
     ]),
@@ -157,8 +156,11 @@ export function renderWeather(container, widget, payload) {
   if (payload.sunrise && payload.sunset) {
     rows.push(
       el('li', { class: 'flex justify-between items-center gap-10' }, [
-        el('span', { class: 'color-subdue', text: 'Daylight' }),
-        el('span', { class: 'weather-num', text: `${payload.sunrise} – ${payload.sunset}` }),
+        el('span', { text: 'Daylight' }),
+        el('span', {
+          class: 'color-highlight weather-num',
+          text: `${payload.sunrise} – ${payload.sunset}`,
+        }),
       ]),
     );
   }
@@ -167,8 +169,12 @@ export function renderWeather(container, widget, payload) {
   if (!cfg['hide-location'] && payload.location) {
     rows.push(
       el('li', { class: 'flex justify-between items-center gap-10' }, [
-        el('span', { class: 'color-subdue shrink-0', text: 'Location' }),
-        el('span', { class: 'text-truncate', text: payload.location, title: payload.location }),
+        el('span', { class: 'shrink-0', text: 'Location' }),
+        el('span', {
+          class: 'color-highlight text-truncate',
+          text: payload.location,
+          title: payload.location,
+        }),
       ]),
     );
   }

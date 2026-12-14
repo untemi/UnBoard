@@ -578,7 +578,7 @@
   }
 
   .weather-meta {
-    font-size: var(--font-size-h5);
+    font-size: var(--font-size-base);
   }
 
   .weather-rain-accent {

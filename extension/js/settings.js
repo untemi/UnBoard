@@ -375,7 +375,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
 
   function markDirty() {
     dirty = true;
-    barStatusText = 'Unsaved changes (writes config.override.toml)';
+    barStatusText = 'Unsaved changes';
     barStatusKind = 'warn';
     updateFooterBar();
   }
@@ -440,7 +440,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     },
     {
       id: 'pages',
-      label: 'Pages & Widgets',
+      label: 'Pages',
       icon: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M3 14h7v7H3z', 'M14 14h7v7h-7z'],
     },
     {
@@ -553,10 +553,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     if (!showBar) return;
 
     barStatusEl.textContent =
-      barStatusText ||
-      (status.has_override
-        ? 'Override active — original config is untouched.'
-        : 'Original config — saving creates config.override.toml.');
+      barStatusText || (status.has_override ? 'Override active' : 'Original config');
     barStatusEl.className = barStatusKind ? `settings-status is-${barStatusKind}` : 'settings-status';
     btnDiscard.disabled = !dirty;
     btnSave.disabled = !dirty;
@@ -565,7 +562,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
   async function handleSaveOverride() {
     if (!draftConfig) return;
     btnSave.disabled = true;
-    barStatusText = 'Saving override...';
+    barStatusText = 'Saving...';
     barStatusKind = '';
     updateFooterBar();
 
@@ -573,7 +570,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       await saveSettingsConfig(draftConfig);
       originalConfig = deepClone(draftConfig);
       status.has_override = true;
-      clearDirty('Saved to config.override.toml (original untouched).', 'ok');
+      clearDirty('Saved to override config.', 'ok');
       updateSidebarChrome();
       await onConfigSaved();
     } catch (err) {
@@ -593,7 +590,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
   }
 
   async function handleResetOverride() {
-    barStatusText = 'Reverting to original config...';
+    barStatusText = 'Resetting...';
     barStatusKind = '';
     updateFooterBar();
     try {
@@ -606,7 +603,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       }
       selectedPageIdx = 0;
       expandedWidgetKey = null;
-      clearDirty('Override removed. Restored original config.', 'ok');
+      clearDirty('Restored original config.', 'ok');
       updateSidebarChrome();
       renderContent();
       await onConfigSaved();
@@ -658,15 +655,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         },
       },
       [
-        el('div', { class: 'setting-info' }, [
-          el('h3', { id: 'unlock-title', class: 'setting-label', text: 'Settings Locked' }),
-          el('p', {
-            class: 'field-hint',
-            text: 'Enter your password to edit theme, pages, widgets, or lock settings.',
-          }),
-        ]),
         el('div', { class: 'setting-row-stack' }, [
-          el('label', { class: 'setting-label', for: 'unlock-password', text: 'Password' }),
+          el('label', { id: 'unlock-title', class: 'setting-label', for: 'unlock-password', text: 'Settings Password' }),
           pw.row,
         ]),
         statusEl,
@@ -684,7 +674,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     if (!draftConfig) {
       scrollBody.replaceChildren(
         el('div', { class: 'settings-card' }, [
-          el('p', { class: 'field-hint', text: 'Connect to an UnBoard server to edit theme settings.' }),
+          el('p', { class: 'field-label', text: 'Server offline.' }),
         ]),
       );
       return;
@@ -808,22 +798,19 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       },
       [
         newProfileInput,
-        el('button', { type: 'submit', class: 'btn btn-secondary', text: 'Save Current as Profile' }),
+        el('button', { type: 'submit', class: 'btn btn-secondary', text: 'Save Profile' }),
       ],
     );
 
     const profilesGroup = el('section', { class: 'settings-group' }, [
-      el('h3', { class: 'settings-group-title', text: 'Color Profiles' }),
+      el('h3', { class: 'settings-group-title', text: 'Profiles' }),
       el('div', { class: 'settings-card' }, [
         el('div', { class: 'theme-profiles-grid' }, profileCards),
-        el('div', { class: 'setting-row-stack' }, [
-          el('span', { class: 'field-hint', text: 'Tweak colors below, then save your own custom profile:' }),
-          saveProfileForm,
-        ]),
+        el('div', { class: 'setting-row-stack' }, [saveProfileForm]),
       ]),
     ]);
 
-    function colorRow(label, hint, key, fallbackHex) {
+    function colorTile(label, key, fallbackHex) {
       const readout = el('span', { class: 'color-hsl-readout', text: theme[key] || '' });
       const swatch = el('input', {
         type: 'color',
@@ -840,16 +827,16 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           },
         },
       });
-      return el('div', { class: 'setting-row' }, [
+      return el('div', { class: 'color-tile' }, [
+        swatch,
         el('div', { class: 'setting-info' }, [
           el('span', { class: 'setting-label', text: label }),
-          el('span', { class: 'field-hint', text: hint }),
+          readout,
         ]),
-        el('div', { class: 'color-control' }, [readout, swatch]),
       ]);
     }
 
-    function rangeRow(label, hint, key, { min, max, step, fallback }) {
+    function rangeRow(label, key, { min, max, step, fallback }) {
       const cur = typeof theme[key] === 'number' ? theme[key] : fallback;
       const valEl = el('span', { class: 'range-value', text: cur.toFixed(2) });
       const slider = el('input', {
@@ -871,10 +858,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         },
       });
       return el('div', { class: 'setting-row' }, [
-        el('div', { class: 'setting-info' }, [
-          el('span', { class: 'setting-label', text: label }),
-          el('span', { class: 'field-hint', text: hint }),
-        ]),
+        el('span', { class: 'setting-label', text: label }),
         el('div', { class: 'range-control' }, [slider, valEl]),
       ]);
     }
@@ -897,19 +881,16 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       el('h3', { class: 'settings-group-title', text: 'Appearance' }),
       el('div', { class: 'settings-card' }, [
         el('div', { class: 'setting-row' }, [
-          el('div', { class: 'setting-info' }, [
-            el('label', { class: 'setting-label', for: 'theme-light-toggle', text: 'Light Mode' }),
-            el('span', { class: 'field-hint', text: 'Invert theme luminance derivation for bright backgrounds.' }),
-          ]),
+          el('label', { class: 'setting-label', for: 'theme-light-toggle', text: 'Light Mode' }),
           lightToggle,
         ]),
-        rangeRow('Contrast Multiplier', 'Controls text brightness and separator contrast.', 'contrast-multiplier', {
+        rangeRow('Contrast', 'contrast-multiplier', {
           min: 0.7,
           max: 1.5,
           step: 0.05,
           fallback: 1.1,
         }),
-        rangeRow('Text Saturation', 'Scales how much background hue tints body text.', 'text-saturation-multiplier', {
+        rangeRow('Text Saturation', 'text-saturation-multiplier', {
           min: 0.0,
           max: 1.5,
           step: 0.05,
@@ -921,10 +902,12 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     const paletteGroup = el('section', { class: 'settings-group' }, [
       el('h3', { class: 'settings-group-title', text: 'Colors' }),
       el('div', { class: 'settings-card' }, [
-        colorRow('Background', 'Base surface hue, saturation, and lightness.', 'background-color', '#191a24'),
-        colorRow('Primary Accent', 'Links, active page underline, and bookmark arrows.', 'primary-color', '#78a2f7'),
-        colorRow('Positive', 'Online indicators and success states.', 'positive-color', '#7ae453'),
-        colorRow('Negative', 'Errors, alerts, and destructive actions.', 'negative-color', '#f77892'),
+        el('div', { class: 'color-grid' }, [
+          colorTile('Background', 'background-color', '#191a24'),
+          colorTile('Primary', 'primary-color', '#78a2f7'),
+          colorTile('Positive', 'positive-color', '#7ae453'),
+          colorTile('Negative', 'negative-color', '#f77892'),
+        ]),
       ]),
     ]);
 
@@ -952,8 +935,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           },
         },
       });
-      return el('div', { class: 'setting-row-stack' }, [
-        el('label', { class: 'field-hint', text: label }),
+      return el('div', { class: 'field-group' }, [
+        el('label', { class: 'field-label', text: label }),
         input,
       ]);
     }
@@ -974,8 +957,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           },
         },
       });
-      return el('div', { class: 'setting-row-stack' }, [
-        el('label', { class: 'field-hint', text: label }),
+      return el('div', { class: 'field-group' }, [
+        el('label', { class: 'field-label', text: label }),
         input,
       ]);
     }
@@ -995,8 +978,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         },
         options.map(([val, text]) => el('option', { value: val, text, selected: val === current })),
       );
-      return el('div', { class: 'setting-row-stack' }, [
-        el('label', { class: 'field-hint', text: label }),
+      return el('div', { class: 'field-group' }, [
+        el('label', { class: 'field-label', text: label }),
         sel,
       ]);
     }
@@ -1014,7 +997,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         },
       });
       return el('div', { class: 'setting-row' }, [
-        el('span', { class: 'field-hint', text: label }),
+        el('span', { class: 'field-label', text: label }),
         chk,
       ]);
     }
@@ -1058,9 +1041,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           ]),
         );
       });
-      return el('div', { class: 'setting-row-stack' }, [
+      return el('div', { class: 'field-group' }, [
         el('div', { class: 'flex justify-between items-center' }, [
-          el('span', { class: 'field-hint', text: label }),
+          el('span', { class: 'field-label', text: label }),
           el('button', {
             type: 'button',
             class: 'btn btn-sm btn-secondary',
@@ -1079,7 +1062,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     }
 
     // Common title input
-    fields.push(textInputRow('Title (optional)', 'title', type));
+    fields.push(textInputRow('Title', 'title', type));
 
     if (type === 'clock') {
       fields.push(selectRow('Hour Format', 'hour-format', [['24h', '24-hour'], ['12h', '12-hour']], '24h'));
@@ -1121,9 +1104,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         );
       });
       fields.push(
-        el('div', { class: 'setting-row-stack' }, [
+        el('div', { class: 'field-group' }, [
           el('div', { class: 'flex justify-between items-center' }, [
-            el('span', { class: 'field-hint', text: 'Timezones (IANA / Label)' }),
+            el('span', { class: 'field-label', text: 'Timezones' }),
             el('button', {
               type: 'button',
               class: 'btn btn-sm btn-secondary',
@@ -1147,9 +1130,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         el('div', { class: 'mini-grid' }, [
           textInputRow('Location', 'location', 'London, United Kingdom'),
           selectRow('Units', 'units', [['metric', 'Metric (°C)'], ['imperial', 'Imperial (°F)']], 'metric'),
-          selectRow('Axis Format', 'hour-format', [['12h', '12-hour'], ['24h', '24-hour']], '12h'),
+          selectRow('Time Format', 'hour-format', [['12h', '12-hour'], ['24h', '24-hour']], '12h'),
         ]),
-        toggleRow('Hide location label', 'hide-location'),
+        toggleRow('Hide location', 'hide-location'),
       );
     } else if (type === 'search') {
       fields.push(
@@ -1472,7 +1455,6 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
             el('div', { class: 'bookmark-link-card' }, [
               el('div', { class: 'bookmark-link-top' }, [previewBox, tIn, uIn, removeBtn]),
               el('div', { class: 'bookmark-link-icon-row' }, [
-                el('span', { class: 'bookmark-icon-label', text: 'Icon' }),
                 modeSwitch,
                 iconInput,
                 browseBtn,
@@ -1485,14 +1467,16 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
 
         groupsEl.appendChild(
           el('div', { class: 'sub-group-box' }, [
-            el('div', { class: 'sub-list-row' }, [
+            el('div', { class: 'sub-group-head' }, [
               grpTitle,
-              el('span', { class: 'field-hint', text: 'Same tab' }),
-              sameTab,
+              el('label', { class: 'sub-group-toggle' }, [
+                el('span', { text: 'Same tab' }),
+                sameTab,
+              ]),
               el('button', {
                 type: 'button',
                 class: 'btn btn-sm btn-danger',
-                text: 'Remove Group',
+                text: 'Remove',
                 on: {
                   click: () => {
                     widget.groups.splice(gIdx, 1);
@@ -1521,9 +1505,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         );
       });
       fields.push(
-        el('div', { class: 'setting-row-stack' }, [
+        el('div', { class: 'field-group' }, [
           el('div', { class: 'flex justify-between items-center' }, [
-            el('span', { class: 'field-hint', text: 'Bookmark Groups' }),
+            el('span', { class: 'field-label', text: 'Groups' }),
             el('button', {
               type: 'button',
               class: 'btn btn-sm btn-secondary',
@@ -1593,9 +1577,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         );
       });
       fields.push(
-        el('div', { class: 'setting-row-stack' }, [
+        el('div', { class: 'field-group' }, [
           el('div', { class: 'flex justify-between items-center' }, [
-            el('span', { class: 'field-hint', text: 'Feeds' }),
+            el('span', { class: 'field-label', text: 'Feeds' }),
             el('button', {
               type: 'button',
               class: 'btn btn-sm btn-secondary',
@@ -1637,7 +1621,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     if (!draftConfig) {
       scrollBody.replaceChildren(
         el('div', { class: 'settings-card' }, [
-          el('p', { class: 'field-hint', text: 'Connect to an UnBoard server to edit pages and widgets.' }),
+          el('p', { class: 'field-label', text: 'Server offline.' }),
         ]),
       );
       return;
@@ -1706,16 +1690,13 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       el('div', { class: 'settings-card' }, [
         el('div', { class: 'pill-bar' }, pills),
         el('div', { class: 'setting-row' }, [
-          el('div', { class: 'setting-info' }, [
-            el('span', { class: 'setting-label', text: 'Page Name' }),
-            el('span', { class: 'field-hint', text: 'Shown in the top navigation bar.' }),
-          ]),
+          el('span', { class: 'setting-label', text: 'Page Name' }),
           el('div', { class: 'settings-actions' }, [
             pageNameInput,
             el('button', {
               type: 'button',
               class: 'btn btn-danger',
-              text: 'Delete Page',
+              text: 'Delete',
               disabled: draftConfig.pages.length <= 1,
               on: {
                 click: () => {
@@ -1825,7 +1806,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           }),
         ]);
 
-        return el('div', { class: 'widget-editor-item' }, [
+        return el('div', { class: isOpen ? 'widget-editor-item is-open' : 'widget-editor-item' }, [
           row,
           isOpen ? renderWidgetFields(w) : null,
         ]);
@@ -1946,9 +1927,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       autocapitalize: 'none',
       spellcheck: 'false',
       value: currentUrl,
-      placeholder: isExtensionMode()
-        ? 'http://127.0.0.1:6868'
-        : 'http://127.0.0.1:6868 (empty = same origin)',
+      placeholder: isExtensionMode() ? 'http://127.0.0.1:6868' : 'Empty = same origin',
     });
 
     const form = el(
@@ -1964,7 +1943,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
             if (bridge && typeof bridge.ensureHostPermission === 'function' && url) {
               const granted = await bridge.ensureHostPermission(url);
               if (!granted) {
-                statusEl.textContent = 'Host permission is required for external API addresses.';
+                statusEl.textContent = 'Host permission required.';
                 statusEl.className = 'settings-status is-err';
                 return;
               }
@@ -1977,14 +1956,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
         },
       },
       [
-        el('div', { class: 'setting-row-stack' }, [
-          el('label', { id: 'conn-heading', class: 'setting-label', for: 'api-url-input', text: 'Dashboard API Address' }),
-          el('p', {
-            class: 'field-hint',
-            text: isExtensionMode()
-              ? 'Point the extension at your running UnBoard Rust server (e.g. http://127.0.0.1:6868 or LAN/Tailscale URL).'
-              : 'Leave empty to use this web server directly, or point to another UnBoard instance.',
-          }),
+        el('div', { class: 'field-group' }, [
+          el('label', { id: 'conn-heading', class: 'setting-label', for: 'api-url-input', text: 'API URL' }),
           urlInput,
         ]),
         statusEl,
@@ -1993,7 +1966,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           el('button', {
             type: 'button',
             class: 'btn btn-secondary',
-            text: 'Test Connection',
+            text: 'Test',
             on: {
               click: async () => {
                 const url = urlInput.value.trim();
@@ -2001,7 +1974,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
                 if (bridge && typeof bridge.ensureHostPermission === 'function' && url) {
                   const granted = await bridge.ensureHostPermission(url);
                   if (!granted) {
-                    statusEl.textContent = 'Host permission was not granted.';
+                    statusEl.textContent = 'Host permission denied.';
                     statusEl.className = 'settings-status is-err';
                     return;
                   }
@@ -2012,47 +1985,16 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
                   const info = await fetchHealth(url);
                   const extVersion = getExtensionVersion();
                   if (isExtensionMode() && extVersion && info.version && extVersion !== info.version) {
-                    statusEl.textContent = `Connected (${info.latencyMs}ms) — Version mismatch: Extension v${extVersion} vs Server v${info.version}`;
+                    statusEl.textContent = `Connected (${info.latencyMs}ms) — v${extVersion} vs Server v${info.version}`;
                     statusEl.className = 'settings-status is-warn';
                   } else {
-                    statusEl.textContent = `Connected to ${info.name} v${info.version} (${info.latencyMs}ms)`;
+                    statusEl.textContent = `Connected — v${info.version} (${info.latencyMs}ms)`;
                     statusEl.className = 'settings-status is-ok';
                   }
                 } catch (err) {
-                  statusEl.textContent = `Connection failed: ${err.message}`;
+                  statusEl.textContent = `Failed: ${err.message}`;
                   statusEl.className = 'settings-status is-err';
                 }
-              },
-            },
-          }),
-          el('button', {
-            type: 'button',
-            class: 'btn btn-secondary',
-            text: 'Reload Server',
-            on: {
-              click: async () => {
-                statusEl.textContent = 'Reloading server...';
-                statusEl.className = 'settings-status';
-                try {
-                  const res = await triggerServerReload(urlInput.value.trim());
-                  statusEl.textContent = `Reloaded (${res.pages} pages, ${res.widgets} widgets).`;
-                  statusEl.className = 'settings-status is-ok';
-                  await onConfigSaved();
-                } catch (err) {
-                  statusEl.textContent = `Reload failed: ${err.message}`;
-                  statusEl.className = 'settings-status is-err';
-                }
-              },
-            },
-          }),
-          el('button', {
-            type: 'button',
-            class: 'btn btn-secondary',
-            text: 'Refresh Widgets',
-            on: {
-              click: async () => {
-                dialog.close();
-                await onRefreshAll();
               },
             },
           }),
@@ -2060,10 +2002,54 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       ],
     );
 
+    const actionsCard = el('div', { class: 'settings-card' }, [
+      el('div', { class: 'setting-row' }, [
+        el('span', { class: 'setting-label', text: 'Reload Server Config' }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-secondary',
+          text: 'Reload',
+          on: {
+            click: async () => {
+              statusEl.textContent = 'Reloading...';
+              statusEl.className = 'settings-status';
+              try {
+                const res = await triggerServerReload(urlInput.value.trim());
+                statusEl.textContent = `Reloaded (${res.pages} pages, ${res.widgets} widgets).`;
+                statusEl.className = 'settings-status is-ok';
+                await onConfigSaved();
+              } catch (err) {
+                statusEl.textContent = `Reload failed: ${err.message}`;
+                statusEl.className = 'settings-status is-err';
+              }
+            },
+          },
+        }),
+      ]),
+      el('div', { class: 'setting-row' }, [
+        el('span', { class: 'setting-label', text: 'Refresh All Widgets' }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-secondary',
+          text: 'Refresh',
+          on: {
+            click: async () => {
+              dialog.close();
+              await onRefreshAll();
+            },
+          },
+        }),
+      ]),
+    ]);
+
     scrollBody.replaceChildren(
       el('section', { class: 'settings-group' }, [
         el('h3', { class: 'settings-group-title', text: 'Server' }),
         form,
+      ]),
+      el('section', { class: 'settings-group' }, [
+        el('h3', { class: 'settings-group-title', text: 'Actions' }),
+        actionsCard,
       ]),
     );
   }
@@ -2085,20 +2071,13 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
       required: true,
       minlength: 4,
     });
+    newPw.input.placeholder = 'Min 4 characters';
 
-    const setFormChildren = [
-      el('div', { class: 'setting-info' }, [
-        el('span', { class: 'setting-label', text: isLocked ? 'Change Settings Password' : 'Enable Settings Lock' }),
-        el('span', {
-          class: 'field-hint',
-          text: 'Optional Argon2id-hashed password stored in settings.lock (0600). The dashboard stays readable without logging in.',
-        }),
-      ]),
-    ];
+    const setFormChildren = [];
 
     if (isLocked) {
       setFormChildren.push(
-        el('div', { class: 'setting-row-stack' }, [
+        el('div', { class: 'field-group' }, [
           el('label', { class: 'setting-label', for: 'sec-current-pw', text: 'Current Password' }),
           curPw.row,
         ]),
@@ -2106,10 +2085,9 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     }
 
     setFormChildren.push(
-      el('div', { class: 'setting-row-stack' }, [
-        el('label', { class: 'setting-label', for: 'sec-new-pw', text: 'New Password' }),
+      el('div', { class: 'field-group' }, [
+        el('label', { class: 'setting-label', for: 'sec-new-pw', text: isLocked ? 'New Password' : 'Password' }),
         newPw.row,
-        el('span', { class: 'field-hint', text: 'Minimum 4 characters.' }),
       ]),
       statusEl,
       el('div', { class: 'settings-actions' }, [
@@ -2190,8 +2168,8 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
           },
         },
         [
-          el('div', { class: 'setting-row-stack' }, [
-            el('label', { class: 'setting-label', for: 'sec-remove-pw', text: 'Confirm Current Password' }),
+          el('div', { class: 'field-group' }, [
+            el('label', { class: 'setting-label', for: 'sec-remove-pw', text: 'Current Password' }),
             remPw.row,
           ]),
           remStatus,
@@ -2255,7 +2233,7 @@ export function createSettingsController({ dialog, onConfigSaved, onApiChanged, 
     barStatusKind = '';
     updateSidebarChrome();
     scrollBody.replaceChildren(
-      el('div', { class: 'settings-card' }, [el('span', { class: 'field-hint', text: 'Loading settings...' })]),
+      el('div', { class: 'settings-card' }, [el('span', { class: 'field-label', text: 'Loading...' })]),
     );
     dialog.showModal();
 

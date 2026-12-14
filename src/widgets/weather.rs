@@ -67,8 +67,13 @@ struct WeatherPayload {
     feels_like: i32,
     condition: String,
     weather_code: u32,
+    is_day: bool,
     min_temp: i32,
     max_temp: i32,
+    sunrise: String,
+    sunset: String,
+    rain_peak_prob: u32,
+    rain_peak_label: Option<String>,
     slots: Vec<WeatherSlot>,
 }
 
@@ -164,6 +169,24 @@ fn parse_iso_hour(iso: &str) -> u32 {
         .unwrap_or(12)
 }
 
+fn format_iso_clock(iso: &str, hour_format: &str) -> String {
+    let Some(time_part) = iso.split('T').nth(1) else {
+        return String::new();
+    };
+    let mut parts = time_part.split(':');
+    let hour = parts.next().and_then(|h| h.parse::<u32>().ok()).unwrap_or(0) % 24;
+    let min = parts.next().and_then(|m| m.parse::<u32>().ok()).unwrap_or(0) % 60;
+    if hour_format == "24h" {
+        return format!("{hour:02}:{min:02}");
+    }
+    let suffix = if hour < 12 { "am" } else { "pm" };
+    let h12 = match hour % 12 {
+        0 => 12,
+        n => n,
+    };
+    format!("{h12}:{min:02}{suffix}")
+}
+
 fn format_hour_label(hour: u32, hour_format: &str) -> String {
     let h = hour % 24;
     if hour_format == "24h" {
@@ -239,18 +262,39 @@ pub async fn fetch(spec: &WeatherSpec, ctx: &WidgetContext) -> Result<Value, Wid
         .await?;
 
     let current_hour = parse_iso_hour(&forecast.current.time);
-    let sunrise_hour = forecast
-        .daily
-        .sunrise
-        .first()
-        .map(|s| parse_iso_hour(s))
-        .unwrap_or(7);
-    let sunset_hour = forecast
-        .daily
-        .sunset
-        .first()
-        .map(|s| parse_iso_hour(s))
-        .unwrap_or(18);
+    let sunrise_raw = forecast.daily.sunrise.first().map(String::as_str).unwrap_or("");
+    let sunset_raw = forecast.daily.sunset.first().map(String::as_str).unwrap_or("");
+    let sunrise_hour = if sunrise_raw.is_empty() {
+        7
+    } else {
+        parse_iso_hour(sunrise_raw)
+    };
+    let sunset_hour = if sunset_raw.is_empty() {
+        18
+    } else {
+        parse_iso_hour(sunset_raw)
+    };
+    let sunrise = format_iso_clock(sunrise_raw, &spec.hour_format);
+    let sunset = format_iso_clock(sunset_raw, &spec.hour_format);
+    let is_day = current_hour >= sunrise_hour && current_hour < sunset_hour;
+
+    // Peak rain chance over the next 24 hours from current hour
+    let mut rain_peak_prob: u32 = 0;
+    let mut rain_peak_hour: Option<u32> = None;
+    let start_idx = (current_hour as usize).min(23);
+    let end_idx = (start_idx + 24).min(forecast.hourly.precipitation_probability.len());
+    for idx in start_idx..end_idx {
+        let prob = forecast.hourly.precipitation_probability[idx];
+        if prob > rain_peak_prob {
+            rain_peak_prob = prob;
+            rain_peak_hour = Some((idx % 24) as u32);
+        }
+    }
+    let rain_peak_label = if rain_peak_prob > 0 {
+        rain_peak_hour.map(|h| format_hour_label(h, &spec.hour_format))
+    } else {
+        None
+    };
 
     let slot_hours: [u32; 12] = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24];
     let nearest_slot_hour = {
@@ -330,16 +374,25 @@ pub async fn fetch(spec: &WeatherSpec, ctx: &WidgetContext) -> Result<Value, Wid
         geo.name
     };
 
+    let current_temp = forecast.current.temperature_2m.round() as i32;
+    min_temp = min_temp.min(current_temp);
+    max_temp = max_temp.max(current_temp);
+
     let payload = WeatherPayload {
         location: display_location,
         units: spec.units.clone(),
         unit_symbol: unit_symbol.to_string(),
-        current_temp: forecast.current.temperature_2m.round() as i32,
+        current_temp,
         feels_like: forecast.current.apparent_temperature.round() as i32,
         condition: wmo_description(forecast.current.weather_code).to_string(),
         weather_code: forecast.current.weather_code,
+        is_day,
         min_temp,
         max_temp,
+        sunrise,
+        sunset,
+        rain_peak_prob,
+        rain_peak_label,
         slots,
     };
 

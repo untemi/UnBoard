@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Replaced the weather widget bar chart with a compact Clock-style layout showing current temperature, condition icon, feels-like temperature, daily range bar, rain peak, daylight hours, and location.
+
 ## v0.3.0
 
 - The web frontend and browser extension share a single `extension/` directory embedded by the Rust server, removing `web/`, `extension/app/`, `extension/newtab.html`, and `scripts/sync-extension.sh`.

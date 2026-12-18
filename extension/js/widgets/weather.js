@@ -1,5 +1,17 @@
 import { el, svgIcon } from '../utils.js';
 
+const WIND_ICON_PATHS = [
+  'M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2',
+  'M9.6 4.6A2 2 0 1 1 11 8H2',
+  'M12.6 19.4A2 2 0 1 0 14 16H2',
+];
+
+const UMBRELLA_ICON_PATHS = [
+  'M22 12a10.06 10.06 1 0 0-20 0Z',
+  'M12 12v8a2 2 0 0 0 4 0',
+  'M12 2v1',
+];
+
 function weatherIconPaths(code, isDay = true) {
   // Clear / mainly clear
   if (code === 0 || code === 1) {
@@ -72,45 +84,43 @@ function weatherIconPaths(code, isDay = true) {
   return ['M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z'];
 }
 
-export function renderWeather(container, widget, payload) {
-  if (!payload) return;
-  const cfg = widget.config || {};
-  const unitSymbol = payload.unit_symbol || '°C';
-  const currentTemp = typeof payload.current_temp === 'number' ? payload.current_temp : 0;
-  const feelsLike = typeof payload.feels_like === 'number' ? payload.feels_like : currentTemp;
-  const minT = typeof payload.min_temp === 'number' ? Math.min(payload.min_temp, currentTemp) : currentTemp;
-  const maxT = typeof payload.max_temp === 'number' ? Math.max(payload.max_temp, currentTemp) : currentTemp;
-  const isDay = typeof payload.is_day === 'boolean' ? payload.is_day : true;
+function shortSlotLabel(label) {
+  if (!label) return '';
+  if (label.endsWith(':00')) return `${label.slice(0, 2)}h`;
+  return label.replace(/am$/, 'a').replace(/pm$/, 'p');
+}
 
+function resolveHourlySlots(payload, currentTemp, isDay) {
+  if (Array.isArray(payload.next_hours) && payload.next_hours.length >= 2) {
+    return payload.next_hours.slice(0, 4);
+  }
+  // Backward-compatible fallback for older cached payloads that only have 2h `slots`
+  if (Array.isArray(payload.slots) && payload.slots.length >= 4) {
+    const slots = payload.slots;
+    let curIdx = slots.findIndex((s) => s.is_current);
+    if (curIdx < 0) curIdx = 0;
+    return [0, 2, 4, 6].map((offset, idx) => {
+      const s = slots[(curIdx + offset) % slots.length];
+      const isNow = idx === 0;
+      return {
+        label: isNow ? 'Now' : shortSlotLabel(s.label),
+        temp: isNow ? currentTemp : s.temp,
+        rain_prob: s.has_rain ? 50 : 0,
+        weather_code: isNow ? payload.weather_code : s.has_rain ? 61 : 0,
+        is_day: isNow ? isDay : Boolean(s.is_daylight),
+        is_now: isNow,
+      };
+    });
+  }
+  return [];
+}
+
+function renderRangeFallback(minT, maxT, currentTemp) {
   const span = maxT - minT;
   const pct = span > 0 ? Math.max(0, Math.min(1, (currentTemp - minT) / span)) : 0.5;
   const dotLeft = `${(pct * 100).toFixed(1)}%`;
-
-  // Top row (Clock-style left/right split & exact Clock text contrast)
-  const tempEl = el('div', {
-    class: 'weather-temp color-highlight',
-    text: `${currentTemp}${unitSymbol}`,
-  });
-  const condEl = el('div', {
-    text: payload.condition || 'Weather',
-  });
-
-  const iconEl = el('div', { class: 'weather-icon' }, [
-    svgIcon('0 0 24 24', weatherIconPaths(payload.weather_code, isDay), 20),
-  ]);
-  const feelsEl = el('div', {
-    class: 'weather-num',
-    text: `Feels ${feelsLike}°`,
-  });
-
-  const topRow = el('div', { class: 'flex justify-between items-center gap-10' }, [
-    el('div', { class: 'min-width-0' }, [tempEl, condEl]),
-    el('div', { class: 'weather-top-right shrink-0' }, [iconEl, feelsEl]),
-  ]);
-
-  // Daily range bar with current temperature position
-  const rangeRow = el('div', { class: 'weather-range weather-num' }, [
-    el('span', { class: 'size-h5', text: `${minT}°` }),
+  return el('div', { class: 'weather-range weather-num' }, [
+    el('span', { class: 'shrink-0', text: `${minT}°` }),
     el('div', { class: 'weather-range-track', 'aria-hidden': 'true' }, [
       el('div', { class: 'weather-range-fill' }),
       el('div', {
@@ -118,71 +128,126 @@ export function renderWeather(container, widget, payload) {
         styleVars: { '--weather-dot-pos': dotLeft },
       }),
     ]),
-    el('span', { class: 'size-h5', text: `${maxT}°` }),
+    el('span', { class: 'shrink-0', text: `${maxT}°` }),
+  ]);
+}
+
+export function renderWeather(container, widget, payload) {
+  if (!payload) return;
+  const unitSymbol = payload.unit_symbol || '°C';
+  const currentTemp = typeof payload.current_temp === 'number' ? payload.current_temp : 0;
+  const feelsLike = typeof payload.feels_like === 'number' ? payload.feels_like : currentTemp;
+  const minT = typeof payload.min_temp === 'number' ? Math.min(payload.min_temp, currentTemp) : currentTemp;
+  const maxT = typeof payload.max_temp === 'number' ? Math.max(payload.max_temp, currentTemp) : currentTemp;
+  const isDay = typeof payload.is_day === 'boolean' ? payload.is_day : true;
+  const condition = payload.condition || 'Weather';
+
+  // Row 1: [Icon] [Temp] [~Feels]  |  [Min/Max]
+  const heroLeft = el('div', { class: 'weather-hero-left' }, [
+    el('span', { class: 'weather-icon' }, [
+      svgIcon('0 0 24 24', weatherIconPaths(payload.weather_code, isDay), 21),
+    ]),
+    el('span', {
+      class: 'weather-temp color-highlight weather-nowrap',
+      text: `${currentTemp}${unitSymbol}`,
+    }),
+    el('span', {
+      class: 'weather-feels weather-num weather-nowrap',
+      text: `~${feelsLike}°`,
+      title: `Feels like ${feelsLike}${unitSymbol}`,
+    }),
   ]);
 
-  // Compact Clock-style telemetry rows
-  const rows = [];
+  const hiLo = el('span', {
+    class: 'weather-hilo weather-num weather-nowrap shrink-0',
+    text: `${minT}°/${maxT}°`,
+    title: `Low ${minT}${unitSymbol} · High ${maxT}${unitSymbol}`,
+  });
 
-  // Rain row (supports new rain_peak_prob + fallback to older cached slots)
-  let rainText = '0%';
-  let hasRainChance = false;
-  if (typeof payload.rain_peak_prob === 'number') {
-    if (payload.rain_peak_prob > 0 && payload.rain_peak_label) {
-      rainText = `${payload.rain_peak_prob}% · ${payload.rain_peak_label}`;
-      hasRainChance = payload.rain_peak_prob >= 25;
-    } else {
-      rainText = `${payload.rain_peak_prob}%`;
-    }
-  } else if (Array.isArray(payload.slots)) {
-    const rainySlot = payload.slots.find((s) => s.has_rain);
-    if (rainySlot) {
-      rainText = `Likely · ${rainySlot.label}`;
-      hasRainChance = true;
-    }
-  }
+  const topRow = el('div', { class: 'weather-row' }, [heroLeft, hiLo]);
 
-  rows.push(
-    el('li', { class: 'flex justify-between items-center gap-10' }, [
-      el('span', { text: 'Rain' }),
-      el('span', {
-        class: hasRainChance ? 'weather-rain-accent weather-num' : 'color-highlight weather-num',
-        text: rainText,
-      }),
-    ]),
-  );
-
-  // Daylight row
-  if (payload.sunrise && payload.sunset) {
-    rows.push(
-      el('li', { class: 'flex justify-between items-center gap-10' }, [
-        el('span', { text: 'Daylight' }),
+  // Row 2: [Condition]  |  [Wind icon + speed] (or rain fallback)
+  let statChip;
+  if (typeof payload.wind_speed === 'number') {
+    const windUnit = payload.wind_unit || 'km/h';
+    statChip = el(
+      'span',
+      {
+        class: 'weather-stat weather-num shrink-0',
+        title: `Wind ${payload.wind_speed} ${windUnit}`,
+      },
+      [
+        el('span', { class: 'weather-stat-icon' }, [
+          svgIcon('0 0 24 24', WIND_ICON_PATHS, 14),
+        ]),
+        el('span', { class: 'color-highlight', text: String(payload.wind_speed) }),
+        el('span', { class: 'weather-stat-unit', text: windUnit }),
+      ],
+    );
+  } else {
+    const rainProb = typeof payload.rain_peak_prob === 'number' ? payload.rain_peak_prob : 0;
+    const isWet = rainProb >= 25;
+    statChip = el(
+      'span',
+      {
+        class: 'weather-stat weather-num shrink-0',
+        title: `Peak rain chance ${rainProb}%`,
+      },
+      [
+        el('span', { class: isWet ? 'weather-icon' : 'weather-stat-icon' }, [
+          svgIcon('0 0 24 24', UMBRELLA_ICON_PATHS, 14),
+        ]),
         el('span', {
-          class: 'color-highlight weather-num',
-          text: `${payload.sunrise} – ${payload.sunset}`,
+          class: isWet ? 'weather-rain-accent' : 'color-highlight',
+          text: `${rainProb}%`,
         }),
-      ]),
+      ],
     );
   }
 
-  // Location row
-  if (!cfg['hide-location'] && payload.location) {
-    rows.push(
-      el('li', { class: 'flex justify-between items-center gap-10' }, [
-        el('span', { class: 'shrink-0', text: 'Location' }),
-        el('span', {
-          class: 'color-highlight text-truncate',
-          text: payload.location,
-          title: payload.location,
-        }),
-      ]),
-    );
-  }
+  const condRow = el('div', { class: 'weather-cond-row' }, [
+    el('span', {
+      class: 'weather-cond text-truncate',
+      text: condition,
+      title: condition,
+    }),
+    statChip,
+  ]);
 
-  const children = [topRow, rangeRow];
-  if (rows.length > 0) {
-    children.push(el('hr', { class: 'margin-block-10' }));
-    children.push(el('ul', { class: 'list list-gap-4 weather-meta' }, rows));
+  // Row 3: 4-slot Micro Hourly Strip (or compact range fallback if empty)
+  const hourly = resolveHourlySlots(payload, currentTemp, isDay);
+  const children = [topRow, condRow];
+
+  if (hourly.length >= 2) {
+    const cols = hourly.map((slot) => {
+      const rainProb = typeof slot.rain_prob === 'number' ? slot.rain_prob : 0;
+      const showRain = rainProb >= 20;
+      const tip = showRain
+        ? `${slot.label} · ${slot.temp}${unitSymbol} · ${rainProb}% rain`
+        : `${slot.label} · ${slot.temp}${unitSymbol}`;
+      return el(
+        'div',
+        {
+          class: slot.is_now ? 'weather-hour is-now' : 'weather-hour',
+          title: tip,
+        },
+        [
+          el('span', { class: 'weather-hour-time weather-num', text: slot.label }),
+          el('span', { class: 'weather-icon' }, [
+            svgIcon('0 0 24 24', weatherIconPaths(slot.weather_code, slot.is_day), 14),
+          ]),
+          el('span', { class: 'weather-hour-temp weather-num', text: `${slot.temp}°` }),
+          el('span', {
+            class: 'weather-hour-rain weather-num',
+            text: showRain ? `${rainProb}%` : '',
+          }),
+        ],
+      );
+    });
+    children.push(el('hr', { class: 'weather-divider' }));
+    children.push(el('div', { class: 'weather-hours' }, cols));
+  } else {
+    children.push(renderRangeFallback(minT, maxT, currentTemp));
   }
 
   container.replaceChildren(el('div', { class: 'weather' }, children));

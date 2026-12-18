@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The weather widget uses a compact Micro Hourly layout with current temperature, feels-like temperature, daily low/high, condition, wind speed, a 4-slot upcoming hourly forecast (icon, temperature, and rain probability), and the city name in the widget header.
+- The weather backend fetches current wind speed (`wind_speed_10m`) and hourly weather codes (`weather_code`) in the existing Open-Meteo request to populate `wind_speed`, `wind_unit`, and `next_hours`.
+
 ## v0.4.0
 
 - The weather widget uses a Clock-style layout showing current temperature, a day/night condition icon, feels-like temperature, a daily min/max range bar, peak rain chance, daylight hours, and location.

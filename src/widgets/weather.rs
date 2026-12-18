@@ -30,6 +30,8 @@ struct CurrentWeather {
     temperature_2m: f64,
     apparent_temperature: f64,
     weather_code: u32,
+    #[serde(default)]
+    wind_speed_10m: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +39,8 @@ struct HourlyWeather {
     temperature_2m: Vec<f64>,
     #[serde(default)]
     precipitation_probability: Vec<u32>,
+    #[serde(default)]
+    weather_code: Vec<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +63,17 @@ struct WeatherSlot {
 }
 
 #[derive(Debug, Serialize)]
+struct HourlyOutlookSlot {
+    hour: u32,
+    label: String,
+    temp: i32,
+    rain_prob: u32,
+    weather_code: u32,
+    is_day: bool,
+    is_now: bool,
+}
+
+#[derive(Debug, Serialize)]
 struct WeatherPayload {
     location: String,
     units: String,
@@ -68,12 +83,15 @@ struct WeatherPayload {
     condition: String,
     weather_code: u32,
     is_day: bool,
+    wind_speed: Option<i32>,
+    wind_unit: String,
     min_temp: i32,
     max_temp: i32,
     sunrise: String,
     sunset: String,
     rain_peak_prob: u32,
     rain_peak_label: Option<String>,
+    next_hours: Vec<HourlyOutlookSlot>,
     slots: Vec<WeatherSlot>,
 }
 
@@ -200,6 +218,19 @@ fn format_hour_label(hour: u32, hour_format: &str) -> String {
     }
 }
 
+fn format_short_hour_label(hour: u32, hour_format: &str) -> String {
+    let h = hour % 24;
+    if hour_format == "24h" {
+        return format!("{h:02}h");
+    }
+    match h {
+        0 => "12a".to_string(),
+        1..=11 => format!("{h}a"),
+        12 => "12p".to_string(),
+        _ => format!("{}p", h - 12),
+    }
+}
+
 fn wmo_description(code: u32) -> &'static str {
     match code {
         0 => "Clear Sky",
@@ -233,6 +264,8 @@ pub async fn fetch(spec: &WeatherSpec, ctx: &WidgetContext) -> Result<Value, Wid
     let geo = geocode(&spec.location, ctx).await?;
     let is_imperial = spec.units.eq_ignore_ascii_case("imperial");
     let temp_unit_param = if is_imperial { "fahrenheit" } else { "celsius" };
+    let wind_unit_param = if is_imperial { "mph" } else { "kmh" };
+    let wind_unit = if is_imperial { "mph" } else { "km/h" };
     let unit_symbol = if is_imperial { "°F" } else { "°C" };
 
     let lat = geo.latitude.to_string();
@@ -242,10 +275,17 @@ pub async fn fetch(spec: &WeatherSpec, ctx: &WidgetContext) -> Result<Value, Wid
         &[
             ("latitude", lat.as_str()),
             ("longitude", lon.as_str()),
-            ("current", "temperature_2m,apparent_temperature,weather_code"),
-            ("hourly", "temperature_2m,precipitation_probability"),
+            (
+                "current",
+                "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
+            ),
+            (
+                "hourly",
+                "temperature_2m,precipitation_probability,weather_code",
+            ),
             ("daily", "sunrise,sunset"),
             ("temperature_unit", temp_unit_param),
+            ("wind_speed_unit", wind_unit_param),
             ("timezone", "auto"),
             ("forecast_days", "2"),
         ],
@@ -375,8 +415,58 @@ pub async fn fetch(spec: &WeatherSpec, ctx: &WidgetContext) -> Result<Value, Wid
     };
 
     let current_temp = forecast.current.temperature_2m.round() as i32;
+    let wind_speed = forecast.current.wind_speed_10m.map(|v| v.round() as i32);
     min_temp = min_temp.min(current_temp);
     max_temp = max_temp.max(current_temp);
+
+    // 4-step micro hourly outlook: Now, +3h, +6h, +9h
+    let mut next_hours = Vec::with_capacity(4);
+    for (step_idx, offset) in [0usize, 3, 6, 9].into_iter().enumerate() {
+        let idx = start_idx + offset;
+        let h = ((current_hour + offset as u32) % 24) as u32;
+        let is_now = step_idx == 0;
+        let temp = if is_now {
+            current_temp
+        } else {
+            forecast
+                .hourly
+                .temperature_2m
+                .get(idx)
+                .copied()
+                .unwrap_or(forecast.current.temperature_2m)
+                .round() as i32
+        };
+        let rain_prob = forecast
+            .hourly
+            .precipitation_probability
+            .get(idx)
+            .copied()
+            .unwrap_or(0);
+        let weather_code = if is_now {
+            forecast.current.weather_code
+        } else {
+            forecast
+                .hourly
+                .weather_code
+                .get(idx)
+                .copied()
+                .unwrap_or(forecast.current.weather_code)
+        };
+        let slot_is_day = h >= sunrise_hour && h < sunset_hour;
+        next_hours.push(HourlyOutlookSlot {
+            hour: h,
+            label: if is_now {
+                "Now".to_string()
+            } else {
+                format_short_hour_label(h, &spec.hour_format)
+            },
+            temp,
+            rain_prob,
+            weather_code,
+            is_day: slot_is_day,
+            is_now,
+        });
+    }
 
     let payload = WeatherPayload {
         location: display_location,
@@ -387,14 +477,33 @@ pub async fn fetch(spec: &WeatherSpec, ctx: &WidgetContext) -> Result<Value, Wid
         condition: wmo_description(forecast.current.weather_code).to_string(),
         weather_code: forecast.current.weather_code,
         is_day,
+        wind_speed,
+        wind_unit: wind_unit.to_string(),
         min_temp,
         max_temp,
         sunrise,
         sunset,
         rain_peak_prob,
         rain_peak_label,
+        next_hours,
         slots,
     };
 
     serde_json::to_value(payload).map_err(|e| WidgetError::Upstream(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_hour_labels_format_24h_and_12h() {
+        assert_eq!(format_short_hour_label(0, "24h"), "00h");
+        assert_eq!(format_short_hour_label(9, "24h"), "09h");
+        assert_eq!(format_short_hour_label(21, "24h"), "21h");
+        assert_eq!(format_short_hour_label(0, "12h"), "12a");
+        assert_eq!(format_short_hour_label(9, "12h"), "9a");
+        assert_eq!(format_short_hour_label(12, "12h"), "12p");
+        assert_eq!(format_short_hour_label(21, "12h"), "9p");
+    }
 }

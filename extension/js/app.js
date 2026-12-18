@@ -234,6 +234,11 @@ function setRefreshButtonState(refreshBtn, widgetTitle, { spinning = false, erro
   refreshBtn.title = label;
 }
 
+function shortLocationLabel(location) {
+  if (!location || typeof location !== 'string') return '';
+  return location.split(',')[0].trim();
+}
+
 function renderWidgetPayload(entry, data) {
   const { widget, contentEl } = entry;
   const serialized = JSON.stringify(data);
@@ -243,6 +248,13 @@ function renderWidgetPayload(entry, data) {
   const renderer = getWidgetRenderer(widget.type);
   const cleanup = renderer(contentEl, widget, data);
   if (typeof cleanup === 'function') activeCleanups.push(cleanup);
+  if (widget.type === 'weather' && entry.headerMetaEl && !widget.config?.['hide-location']) {
+    const loc = data?.location || widget.config?.location || '';
+    const shortLoc = shortLocationLabel(loc);
+    entry.headerMetaEl.textContent = shortLoc;
+    entry.headerMetaEl.title = loc;
+    entry.headerMetaEl.hidden = !shortLoc;
+  }
   entry.renderedDataJson = serialized;
   entry.hasData = true;
 }
@@ -401,7 +413,19 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
     for (const widget of col.widgets || []) {
       let refreshBtn = null;
       let hideReadBtn = null;
+      let headerMetaEl = null;
       const headerActions = [];
+
+      if (widget.type === 'weather' && !widget.config?.['hide-location']) {
+        const rawLoc = widget.config?.location || '';
+        const shortLoc = shortLocationLabel(rawLoc);
+        headerMetaEl = el('span', {
+          class: 'widget-header-meta uppercase text-truncate',
+          text: shortLoc,
+          title: rawLoc,
+          hidden: !shortLoc,
+        });
+      }
 
       if (widget.type === 'rss') {
         hideReadBtn = el('button', {
@@ -432,7 +456,8 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
       });
 
       const header = el('div', { class: 'widget-header' }, [
-        el('h2', { class: 'uppercase', text: widget.title }),
+        el('h2', { class: 'uppercase shrink-0', text: widget.title }),
+        headerMetaEl,
         headerActions.length > 0 ? el('div', { class: 'widget-header-actions' }, headerActions) : null,
       ]);
 
@@ -447,6 +472,7 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
         contentEl,
         refreshBtn,
         hideReadBtn,
+        headerMetaEl,
         hasData: false,
         renderedDataJson: '',
       };

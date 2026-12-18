@@ -251,7 +251,7 @@ function renderWidgetPayload(entry, data) {
   if (widget.type === 'weather' && entry.headerMetaEl && !widget.config?.['hide-location']) {
     const loc = data?.location || widget.config?.location || '';
     const shortLoc = shortLocationLabel(loc);
-    entry.headerMetaEl.textContent = shortLoc;
+    entry.headerMetaEl.textContent = shortLoc ? `· ${shortLoc}` : '';
     entry.headerMetaEl.title = loc;
     entry.headerMetaEl.hidden = !shortLoc;
   }
@@ -421,7 +421,7 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
         const shortLoc = shortLocationLabel(rawLoc);
         headerMetaEl = el('span', {
           class: 'widget-header-meta uppercase text-truncate',
-          text: shortLoc,
+          text: shortLoc ? `· ${shortLoc}` : '',
           title: rawLoc,
           hidden: !shortLoc,
         });
@@ -455,9 +455,15 @@ function renderPage(slug, { forceRefresh = false, hydrate = true } = {}) {
         class: isFrameless ? 'widget-content widget-content-frameless' : 'widget-content',
       });
 
+      const headerTitle = headerMetaEl
+        ? el('div', { class: 'widget-header-title' }, [
+            el('h2', { class: 'uppercase shrink-0', text: widget.title }),
+            headerMetaEl,
+          ])
+        : el('h2', { class: 'uppercase', text: widget.title });
+
       const header = el('div', { class: 'widget-header' }, [
-        el('h2', { class: 'uppercase shrink-0', text: widget.title }),
-        headerMetaEl,
+        headerTitle,
         headerActions.length > 0 ? el('div', { class: 'widget-header-actions' }, headerActions) : null,
       ]);
 

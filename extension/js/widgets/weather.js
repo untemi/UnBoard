@@ -32,8 +32,8 @@ function weatherIconPaths(code, isDay = true) {
   if (code === 2) {
     if (!isDay) {
       return [
-        'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z',
-        'M13 22H7a4 4 0 1 1 3.87-5H13a2.5 2.5 0 0 1 0 5Z',
+        'M10.188 8.5A6 6 0 0 1 16 4a1 1 0 0 0 6 6 6 6 0 0 1-3 5.197',
+        'M13 16a3 3 0 1 1 0 6H7a5 5 0 1 1 4.9-6Z',
       ];
     }
     return [
@@ -48,15 +48,18 @@ function weatherIconPaths(code, isDay = true) {
   if (code === 45 || code === 48) {
     return [
       'M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242',
-      'M7 18h10',
-      'M9 21h6',
+      'M16 17H7',
+      'M17 21H9',
     ];
   }
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
     return [
       'M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242',
+      'M8 15h.01',
       'M8 19h.01',
+      'M12 17h.01',
       'M12 21h.01',
+      'M16 15h.01',
       'M16 19h.01',
     ];
   }
@@ -69,9 +72,9 @@ function weatherIconPaths(code, isDay = true) {
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
     return [
       'M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242',
-      'M8 19v2',
-      'M12 19v2',
-      'M16 19v2',
+      'M16 14v6',
+      'M8 14v6',
+      'M12 16v6',
     ];
   }
   return ['M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z'];

@@ -525,11 +525,20 @@
     padding: 0 0.2rem;
   }
 
+  .widget-type-weather .widget-skeleton {
+    min-block-size: 14.2rem;
+    justify-content: center;
+  }
+
   /* --- Weather Widget (Glance-native Micro Hourly) --- */
   .weather {
     display: flex;
     flex-direction: column;
     overflow: clip;
+  }
+
+  .weather-divider {
+    margin-block: 0.85rem;
   }
 
   .weather-num {
@@ -629,14 +638,26 @@
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.4rem;
+    min-block-size: 7.4rem;
+    align-items: center;
+  }
+
+  .weather-fallback-slot {
+    display: flex;
+    align-items: center;
+    min-block-size: 7.4rem;
+  }
+
+  .weather-fallback-slot .weather-range {
+    width: 100%;
+    margin-block-start: 0;
   }
 
   .weather-hour {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.5rem;
-    padding-block: 0.2rem;
+    gap: 0.35rem;
     line-height: 1.2;
     min-inline-size: 0;
   }
@@ -670,10 +691,13 @@
 
   .weather-hour-rain {
     font-size: var(--font-size-h6);
-    line-height: 1;
-    min-block-size: 1.1rem;
-    color: var(--color-primary);
+    line-height: 1.1;
+    color: var(--color-text-subdue);
     white-space: nowrap;
+  }
+
+  .weather-hour-rain.is-wet {
+    color: var(--color-primary);
   }
 
   .weather-range {
